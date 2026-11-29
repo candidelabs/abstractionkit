@@ -1,5 +1,15 @@
 # Changelog
 
+## 2.2.0
+
+### New Features
+
+- **Set the token paymaster approval relative to the token cost.** `overrides.approveAmountPercentageMultiplier` on `CandidePaymaster.createTokenPaymasterUserOperation` and `Erc7677Paymaster.createPaymasterUserOperation` sets the prepended `approve(paymaster, amount)` and `tokenQuote.approveAmount` as a percent added on top of the quoted token cost, like the gas `*PercentageMultiplier` overrides: `20` approves the cost plus 20%, `0` approves exactly the cost, and leaving it unset keeps the default of twice the cost (the same as `100`). Fractions keep two decimals and the result is rounded down. It must be a non-negative number, and passing it together with `approveAmount` throws `PAYMASTER_ERROR`. The finalize signing phase builds no approval and ignores it. (#275, closes #274)
+
+### Behaviour Changes
+
+- **The token paymaster flows check the approval against the finished operation.** The approval is sized from a token cost quoted before the paymaster's final response, which can still raise the paymaster gas limits and with them the cost. Both flows now recompute the token cost after that response (no extra RPC call) and throw `PAYMASTER_ERROR` when the approval no longer covers it, with `approveAmount`, `tokenCost` (the cost of the finished operation) and `quotedTokenCost` in the error's `context`. This applies to the default approval, to `approveAmount` and to `approveAmountPercentageMultiplier`. With the default of twice the cost it only throws if the final response more than doubles the cost. (#275)
+
 ## 2.1.0
 
 ### New Features
