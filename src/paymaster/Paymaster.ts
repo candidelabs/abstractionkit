@@ -178,8 +178,9 @@ export function assertApproveCoversFinalTokenCost(
 		"PAYMASTER_ERROR",
 		`the token paymaster approval (${approveAmount}) is below the token cost of the ` +
 			`finished UserOperation (${finalTokenCost}). The paymaster's final response raised ` +
-			`the cost above the quoted ${quotedTokenCost}. Build the operation again, or ` +
-			"approve a larger amount.",
+			`the cost above the quoted ${quotedTokenCost}. Use a larger ` +
+			"approveAmountPercentageMultiplier or approveAmount. A paymaster that always " +
+			"returns higher gas limits in its final response will raise the cost on every build.",
 		{
 			context: {
 				approveAmount: approveAmount.toString(),

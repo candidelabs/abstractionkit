@@ -170,7 +170,10 @@ export interface BasePaymasterUserOperationOverrides {
 	 * `tokenCost` (both values are in the error's `context`, as decimal
 	 * strings), since such an approval can never cover the fee. `tokenCost`
 	 * is quoted during the call, from the gas estimate and the provider's
-	 * current exchange rate, so it is not known beforehand.
+	 * current exchange rate, so it is not known beforehand. It also throws
+	 * when the paymaster's final response raises the cost above the amount
+	 * (`context.quotedTokenCost` is then set as well, see
+	 * `approveAmountPercentageMultiplier`).
 	 *
 	 * Ignored where no approval is built: sponsored operations, the
 	 * `finalize` signing phase, and `Erc7677Paymaster` without a provider or
@@ -205,7 +208,13 @@ export interface BasePaymasterUserOperationOverrides {
 	 *
 	 * The flow also throws `PAYMASTER_ERROR` when the paymaster's final
 	 * response raises the gas limits enough to put the operation's token cost
-	 * above the approval (`context.tokenCost` and `context.quotedTokenCost`).
+	 * above the approval. In that error `context.tokenCost` is the cost of the
+	 * finished operation and `context.quotedTokenCost` the cost the approval
+	 * was sized from. `quotedTokenCost` is only present on this error, which
+	 * tells it apart from an `approveAmount` below the quoted cost, where
+	 * `context.tokenCost` is the quoted cost. A larger value is the fix: a
+	 * paymaster that always returns higher limits in its final response
+	 * raises the cost on every build.
 	 *
 	 * Ignored in the same cases as `approveAmount`.
 	 */
