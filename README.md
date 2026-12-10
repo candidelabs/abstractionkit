@@ -21,6 +21,7 @@ AbstractionKit is agnostic of:
 - **EIP-7702** support via `Calibur7702Account` and `Simple7702Account`
 - **Gas abstraction** with sponsored UserOperations and ERC-20 gas payment via `CandidePaymaster`
 - **Multichain signatures** via `SafeMultiChainSigAccountV1` and `SafeMultiChainSigAccountV2` (sign once, replay across chains)
+- **Experimental: post-quantum owners** for Safe accounts with leanSPHINCS, via `ExperimentalSafeLeanSphincsAccount` (not ready for production, see [docs/signers.md](./docs/signers.md#experimental-leansphincs-post-quantum-signers))
 - **Bundler client** compatible with standard ERC-4337 methods
 - **EntryPoint v0.6, v0.7, v0.8, and v0.9** support with a version-safe account/UserOp mapping
 

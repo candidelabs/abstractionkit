@@ -1,12 +1,17 @@
 import type { HDAccount, LocalAccount, PrivateKeyAccount } from "viem";
 import {
+	ExperimentalLeanSphincsSigner,
+	ExperimentalSafeLeanSphincsAccount,
+	ExperimentalSafeLeanSphincsVerifier,
 	fromEthersWallet,
+	fromExperimentalSafeLeanSphincs,
 	fromPrivateKey,
 	fromSafeWebauthn,
 	fromViem,
 	type ExternalSigner,
 	type MultiOpSignContext,
 	SafeMultiChainSigAccountV1,
+	SafeMultiChainSigAccountV2,
 	type SignContext,
 	type TypedData,
 	type UserOperationV9,
@@ -98,6 +103,76 @@ const webauthnSigner: ExternalSigner<unknown> = fromSafeWebauthn({
 	}),
 });
 void webauthnSigner;
+
+// Experimental leanSPHINCS: a signer of the SDK, or anything with the public
+// key and a signHash, wrapped as a contract ExternalSigner.
+const leanSphincsKey: ExperimentalLeanSphincsSigner = ExperimentalLeanSphincsSigner.fromSeed(
+	new Uint8Array(32),
+);
+const leanSphincsSigner: ExternalSigner<unknown> = fromExperimentalSafeLeanSphincs({
+	signer: leanSphincsKey,
+	isInit: true,
+});
+void leanSphincsSigner;
+const remoteLeanSphincsSigner: ExternalSigner<unknown> = fromExperimentalSafeLeanSphincs({
+	signer: {
+		publicKey: { publicSeed: "0x00", root: "0x00" },
+		signHash: async () => signature,
+	},
+	isInit: false,
+	leanSphincsSignerFactory: address,
+});
+void remoteLeanSphincsSigner;
+const leanSphincsOwner: string = ExperimentalSafeLeanSphincsVerifier.createSignerAddress(
+	leanSphincsKey.publicKey,
+);
+void leanSphincsOwner;
+
+// The experimental account takes a leanSPHINCS public key wherever the Safe
+// account classes take a signer, and is a SafeMultiChainSigAccountV2.
+const leanSphincsAccount: ExperimentalSafeLeanSphincsAccount =
+	ExperimentalSafeLeanSphincsAccount.initializeNewAccount([leanSphincsKey.publicKey, address], {
+		threshold: 2,
+		experimentalLeanSphincsOverrides: { leanSphincsSharedSigner: address },
+	});
+const asMultiChainAccount: SafeMultiChainSigAccountV2 = leanSphincsAccount;
+void asMultiChainAccount;
+const leanSphincsAccountAddress: string = ExperimentalSafeLeanSphincsAccount.createAccountAddress([
+	leanSphincsKey.publicKey,
+]);
+void leanSphincsAccountAddress;
+void leanSphincsAccount.createUserOperation([], undefined, undefined, {
+	expectedSigners: [leanSphincsKey.publicKey, address, { x: 1n, y: 2n }],
+});
+void leanSphincsAccount.createUserOperation([], undefined, undefined, {
+	dummySignerSignaturePairs: [{ signer: leanSphincsKey.publicKey, signature }],
+});
+const leanSphincsSignature: string = leanSphincsAccount.formatUserOperationSignature(
+	[{ signer: leanSphincsKey.publicKey, signature }],
+	{ isInit: false },
+);
+void leanSphincsSignature;
+void leanSphincsAccount.createSwapOwnerMetaTransactions(
+	"http://localhost",
+	leanSphincsKey.publicKey,
+	address,
+);
+const leanSphincsMerkleSignatures: string[] =
+	ExperimentalSafeLeanSphincsAccount.formatSignaturesToUseroperationsSignatures(
+		[
+			{
+				chainId: 1n,
+				userOperation: {} as UserOperationV9,
+				webAuthnSignatureOverrides: { isInit: true },
+				experimentalLeanSphincsOverrides: { leanSphincsSharedSigner: address },
+			},
+		],
+		[{ signer: leanSphincsKey.publicKey, signature }, { signer: address, signature }],
+	);
+void leanSphincsMerkleSignatures;
+// the other Safe account classes do not take a leanSPHINCS public key
+// @ts-expect-error a leanSPHINCS public key is not a Signer of SafeMultiChainSigAccountV2
+SafeMultiChainSigAccountV2.initializeNewAccount([leanSphincsKey.publicKey]);
 
 const safe = SafeMultiChainSigAccountV1.initializeNewAccount([address]);
 const userOperationV9: UserOperationV9 = {

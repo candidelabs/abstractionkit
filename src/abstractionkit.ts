@@ -233,3 +233,25 @@ export {
 	simulateUserOperationWithTenderly,
 	simulateUserOperationWithTenderlyAndCreateShareLink,
 } from "./utilsTenderly";
+// Experimental: leanSPHINCS (post-quantum) owners of Safe accounts. Not ready for production.
+export type { ExperimentalLeanSphincsPublicKey } from "./experimental/leanSphincs/ExperimentalLeanSphincsSigner";
+export { ExperimentalLeanSphincsSigner } from "./experimental/leanSphincs/ExperimentalLeanSphincsSigner";
+export type {
+	ExperimentalLeanSphincsCreateUserOperationOverrides,
+	ExperimentalLeanSphincsInitCodeOverrides,
+	ExperimentalLeanSphincsOverridesOption,
+	ExperimentalLeanSphincsSafeSigner,
+	ExperimentalLeanSphincsSignatureOptions,
+	ExperimentalLeanSphincsSignerSignaturePair,
+	ExperimentalLeanSphincsUserOperationToSign,
+} from "./experimental/leanSphincs/ExperimentalSafeLeanSphincsAccount";
+export { ExperimentalSafeLeanSphincsAccount } from "./experimental/leanSphincs/ExperimentalSafeLeanSphincsAccount";
+export type {
+	ExperimentalLeanSphincsSafeInitializerParams,
+	ExperimentalLeanSphincsVerifierOverrides,
+	FromExperimentalSafeLeanSphincsParams,
+} from "./experimental/leanSphincs/ExperimentalSafeLeanSphincsVerifier";
+export {
+	ExperimentalSafeLeanSphincsVerifier,
+	fromExperimentalSafeLeanSphincs,
+} from "./experimental/leanSphincs/ExperimentalSafeLeanSphincsVerifier";
