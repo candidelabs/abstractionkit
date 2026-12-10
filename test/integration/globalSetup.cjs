@@ -8,8 +8,8 @@ const chains = require('./chains.cjs');
 const { SUPPORTED_ENTRYPOINTS } = require('./_entrypoints.cjs');
 const { teardown, NETWORK } = require('./_teardown.cjs');
 
-const ANVIL_IMAGE = 'ghcr.io/foundry-rs/foundry:v1.7.1';
-const VOLTAIRE_IMAGE = 'ghcr.io/candidelabs/voltaire/voltaire-bundler:v3.0.13';
+const ANVIL_IMAGE = 'ghcr.io/foundry-rs/foundry:v1.10.1';
+const VOLTAIRE_IMAGE = 'ghcr.io/candidelabs/voltaire/voltaire-bundler:v3.1.3';
 const ANVIL_INTERNAL_PORT = '8545';
 const VOLTAIRE_INTERNAL_PORT = '3000';
 const TEN_ETH_HEX = '0x8ac7230489e80000';
