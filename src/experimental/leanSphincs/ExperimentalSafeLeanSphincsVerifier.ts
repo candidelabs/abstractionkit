@@ -414,18 +414,22 @@ export class ExperimentalSafeLeanSphincsVerifier {
 	}
 }
 
+/**
+ * What signs with a leanSPHINCS key: an {@link ExperimentalLeanSphincsSigner},
+ * or anything with the public key and a `signHash` that returns the
+ * leanSPHINCS signature of `hash || MESSAGE_DOMAIN` (a signer that lives
+ * elsewhere, whose `signHash` can then return a promise).
+ */
+export interface ExperimentalLeanSphincsKeySigner {
+	publicKey: ExperimentalLeanSphincsPublicKey;
+	signHash: (hash: string) => string | Promise<string>;
+}
+
 /** Params for {@link fromExperimentalSafeLeanSphincs}. */
 export interface FromExperimentalSafeLeanSphincsParams
 	extends ExperimentalLeanSphincsVerifierOverrides {
-	/**
-	 * What signs: an {@link ExperimentalLeanSphincsSigner}, or anything with
-	 * the public key and a `signHash` that returns the leanSPHINCS signature
-	 * of `hash || MESSAGE_DOMAIN` (a signer that lives elsewhere).
-	 */
-	signer: {
-		publicKey: ExperimentalLeanSphincsPublicKey;
-		signHash: (hash: string) => string | Promise<string>;
-	};
+	/** What signs. */
+	signer: ExperimentalLeanSphincsKeySigner;
 	/**
 	 * Whether the Safe asks the shared signer (true: the first user
 	 * operation of a Safe created with

@@ -239,14 +239,17 @@ export { ExperimentalLeanSphincsSigner } from "./experimental/leanSphincs/Experi
 export type {
 	ExperimentalLeanSphincsCreateUserOperationOverrides,
 	ExperimentalLeanSphincsInitCodeOverrides,
+	ExperimentalLeanSphincsOperationSigner,
 	ExperimentalLeanSphincsOverridesOption,
 	ExperimentalLeanSphincsSafeSigner,
 	ExperimentalLeanSphincsSignatureOptions,
 	ExperimentalLeanSphincsSignerSignaturePair,
+	ExperimentalLeanSphincsSigningOptions,
 	ExperimentalLeanSphincsUserOperationToSign,
 } from "./experimental/leanSphincs/ExperimentalSafeLeanSphincsAccount";
 export { ExperimentalSafeLeanSphincsAccount } from "./experimental/leanSphincs/ExperimentalSafeLeanSphincsAccount";
 export type {
+	ExperimentalLeanSphincsKeySigner,
 	ExperimentalLeanSphincsSafeInitializerParams,
 	ExperimentalLeanSphincsVerifierOverrides,
 	FromExperimentalSafeLeanSphincsParams,

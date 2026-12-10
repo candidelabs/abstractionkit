@@ -157,6 +157,38 @@ void leanSphincsAccount.createSwapOwnerMetaTransactions(
 	leanSphincsKey.publicKey,
 	address,
 );
+// leanSPHINCS is the signing default of the account: signers are given as they
+// are, with the private keys of ECDSA co-owners. The account holds no key.
+const attachedLeanSphincsAccount = new ExperimentalSafeLeanSphincsAccount(address);
+const dummyLeanSphincsPair: { signer: unknown; signature: string } =
+	ExperimentalSafeLeanSphincsAccount.DUMMY_SIGNER_SIGNATURE_PAIR;
+void dummyLeanSphincsPair;
+const leanSphincsAllowance: bigint =
+	ExperimentalSafeLeanSphincsAccount.DUMMY_SIGNATURE_VERIFICATION_GAS_ALLOWANCE;
+void leanSphincsAllowance;
+const signedWithLeanSphincs: string = attachedLeanSphincsAccount.signUserOperation(
+	{} as UserOperationV9,
+	[leanSphincsKey, "0x01"],
+	1n,
+	{ isInit: false, validAfter: 0n },
+);
+void signedWithLeanSphincs;
+const signedOperations: string[] = attachedLeanSphincsAccount.signUserOperations(
+	[{ chainId: 1n, userOperation: {} as UserOperationV9 }],
+	[leanSphincsKey],
+);
+void signedOperations;
+const signedWithSigners: Promise<string> = attachedLeanSphincsAccount.signUserOperationWithSigners(
+	{} as UserOperationV9,
+	[leanSphincsKey, leanSphincsSigner, { publicKey: leanSphincsKey.publicKey, signHash: async () => signature }],
+	1n,
+);
+void signedWithSigners;
+// @ts-expect-error the account is not told its owners: it has no such option
+new ExperimentalSafeLeanSphincsAccount(address, { owners: [leanSphincsKey.publicKey] });
+// @ts-expect-error a public key is not a signer: it cannot sign
+attachedLeanSphincsAccount.signUserOperation({} as UserOperationV9, [leanSphincsKey.publicKey], 1n);
+
 const leanSphincsMerkleSignatures: string[] =
 	ExperimentalSafeLeanSphincsAccount.formatSignaturesToUseroperationsSignatures(
 		[

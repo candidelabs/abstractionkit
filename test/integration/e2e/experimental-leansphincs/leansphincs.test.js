@@ -3,7 +3,6 @@ const {
     ExperimentalLeanSphincsSigner,
     ExperimentalSafeLeanSphincsAccount,
     ExperimentalSafeLeanSphincsVerifier: Verifier,
-    fromExperimentalSafeLeanSphincs,
     sendJsonRpcRequest,
 } = require('../../../../dist/index.cjs');
 const { runnable, unrunnable, nodeUrl, bundlerUrl } = require('../../_runnable.cjs');
@@ -16,13 +15,12 @@ const toHex = (n) => `0x${n.toString(16)}`;
 const getBalance = async (node, address) => BigInt(await sendJsonRpcRequest(node, 'eth_getBalance', [address, 'latest']));
 
 // EXPERIMENTAL: ExperimentalSafeLeanSphincsAccount is a SafeMultiChainSigAccountV2
-// (Safe v1.5.0, EntryPoint v0.9) that takes leanSPHINCS public keys.
+// (Safe v1.5.0, EntryPoint v0.9) whose keys are leanSPHINCS keys.
 const matrix = runnable.map((chain) => ({ ...chain, chainName: chain.name, entrypoint: 'v9' }));
 
-async function sendUserOperation(account, transactions, key, entry, overrides = {}) {
-    const userOp = await account.createUserOperation(transactions, nodeUrl(entry), bundlerUrl(entry), overrides);
-    const signer = fromExperimentalSafeLeanSphincs({ signer: key, isInit: userOp.nonce === 0n });
-    userOp.signature = await account.signUserOperationWithSigners(userOp, [signer], BigInt(entry.chainId));
+async function sendUserOperation(account, transactions, key, entry) {
+    const userOp = await account.createUserOperation(transactions, nodeUrl(entry), bundlerUrl(entry));
+    userOp.signature = account.signUserOperation(userOp, [key], BigInt(entry.chainId));
     const response = await account.sendUserOperation(userOp, bundlerUrl(entry));
     const receipt = await response.included();
     expect(receipt.success).toBe(true);
@@ -57,12 +55,10 @@ describe('experimental leanSPHINCS', () => {
             expect(await getBalance(node, recipient)).toBe(value);
 
             // From then on the signer proxy is the owner that the Safe asks. The
-            // account, attached again by its address, does not know its key:
-            // the expected signers say which signature to estimate the gas with.
+            // account, attached again by its address alone, needs nothing else:
+            // it estimates the gas for one leanSPHINCS signature.
             const attached = new ExperimentalSafeLeanSphincsAccount(account.accountAddress);
-            const second = await sendUserOperation(attached, [transfer], key, entry, {
-                expectedSigners: [key.publicKey],
-            });
+            const second = await sendUserOperation(attached, [transfer], key, entry);
             expect(second.factory).toBeNull();
             expect(await getBalance(node, recipient)).toBe(2n * value);
 
@@ -74,25 +70,20 @@ describe('experimental leanSPHINCS', () => {
                 await attached.createSwapOwnerMetaTransactions(node, newKey.publicKey, key.publicKey),
                 key,
                 entry,
-                { expectedSigners: [key.publicKey] },
             );
             expect(await account.getOwners(node)).toEqual([Verifier.createSignerAddress(newKey.publicKey)]);
 
-            await sendUserOperation(attached, [transfer], newKey, entry, { expectedSigners: [newKey.publicKey] });
+            await sendUserOperation(attached, [transfer], newKey, entry);
             expect(await getBalance(node, recipient)).toBe(3n * value);
 
             // A multi-operation (Merkle) signature: the key signs the root of two
             // user operations once, here two of this chain under two nonce keys,
             // and each one is verified with its Merkle proof.
-            const expectedSigners = [newKey.publicKey];
             const operations = [
-                await attached.createUserOperation([transfer], node, bundlerUrl(entry), { expectedSigners }),
-                await attached.createUserOperation([transfer], node, bundlerUrl(entry), { expectedSigners, nonce: 1n << 64n }),
+                await attached.createUserOperation([transfer], node, bundlerUrl(entry)),
+                await attached.createUserOperation([transfer], node, bundlerUrl(entry), { nonce: 1n << 64n }),
             ].map((userOperation) => ({ userOperation, chainId: BigInt(entry.chainId) }));
-            const root = ExperimentalSafeLeanSphincsAccount.getMultiChainSingleSignatureUserOperationsEip712Hash(operations);
-            const signatures = ExperimentalSafeLeanSphincsAccount.formatSignaturesToUseroperationsSignatures(operations, [
-                { signer: newKey.publicKey, signature: newKey.signHash(root) },
-            ]);
+            const signatures = attached.signUserOperations(operations, [newKey]);
             for (const [index, { userOperation }] of operations.entries()) {
                 userOperation.signature = signatures[index];
                 const response = await attached.sendUserOperation(userOperation, bundlerUrl(entry));

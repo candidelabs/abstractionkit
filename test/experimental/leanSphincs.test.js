@@ -386,26 +386,56 @@ describe('ExperimentalSafeLeanSphincsAccount', () => {
             expect(callData).toContain(transfer.to.slice(2));
         });
 
-        test('its dummy signature is a leanSPHINCS signature of the shared signer, by default', async () => {
-            const account = Account.initializeNewAccount([publicKey]);
-            const { signature } = await account.createUserOperation([transfer], undefined, undefined, { ...offline, nonce: 0n });
-            // the merkle depth, validAfter and validUntil; the static part; the length; the signature
-            expect(byteLength(signature)).toBe(13 + 65 + 32 + SIGNATURE_BYTES);
-            expect(signature.slice(2 + 26, 2 + 26 + 64)).toBe(word(SHARED_SIGNER));
+        test('by default the gas is estimated for one leanSPHINCS signature', async () => {
+            // of an owner of no Safe, as the dummy ECDSA signature of the other account classes
+            const DUMMY_OWNER = '0xfD90FAd33ee8b58f32c00aceEad1358e4AFC23f9';
+            expect(Account.DUMMY_SIGNER_SIGNATURE_PAIR).toEqual(Verifier.createDummySignerSignaturePair(DUMMY_OWNER));
+            for (const account of [Account.initializeNewAccount([publicKey]), new Account('0x4444444444444444444444444444444444444444')]) {
+                for (const nonce of [0n, 7n]) {
+                    const { signature } = await account.createUserOperation([transfer], undefined, undefined, { ...offline, nonce });
+                    // the merkle depth, validAfter and validUntil; the static part; the length; the signature
+                    expect(byteLength(signature)).toBe(13 + 65 + 32 + SIGNATURE_BYTES);
+                    expect(signature.slice(2 + 26, 2 + 26 + 64)).toBe(word(DUMMY_OWNER));
+                }
+            }
         });
 
-        test('later operations carry no setup, and expect the signer proxy', async () => {
+        test('an estimated verificationGasLimit makes room for the verification of that signature', async () => {
+            const estimation = { preVerificationGas: '0x30000', verificationGasLimit: '0x20000', callGasLimit: '0x10000' };
+            const bundler = { request: async ({ method }) => (method === 'eth_estimateUserOperationGas' ? estimation : null) };
+            const fees = { nonce: 3n, maxFeePerGas: 1n, maxPriorityFeePerGas: 1n };
+            const account = new Account('0x4444444444444444444444444444444444444444');
+            const base = new SafeMultiChainSigAccountV2('0x4444444444444444444444444444444444444444');
+            const allowance = Account.DUMMY_SIGNATURE_VERIFICATION_GAS_ALLOWANCE;
+            expect(allowance).toBe(60000n);
+
+            // what the base class makes of the estimation for one dummy signer, plus the allowance
+            const reference = await base.createUserOperation([transfer], undefined, bundler, fees);
+            const byDefault = await account.createUserOperation([transfer], undefined, bundler, fees);
+            expect(byDefault.verificationGasLimit).toBe(reference.verificationGasLimit + allowance);
+            expect(byDefault.preVerificationGas).toBe(reference.preVerificationGas);
+            expect(byDefault.callGasLimit).toBe(reference.callGasLimit);
+            expect((await account.estimateUserOperationGas({ ...byDefault, signature: '0x' }, bundler))[1]).toBe(
+                reference.verificationGasLimit + allowance,
+            );
+
+            // not when the signers are given: their signatures are of owners, and part of the estimation
+            const expected = await account.createUserOperation([transfer], undefined, bundler, { ...fees, expectedSigners: [publicKey] });
+            expect(expected.verificationGasLimit).toBe(reference.verificationGasLimit);
+            // and not on a verificationGasLimit that is given
+            const given = await account.createUserOperation([transfer], undefined, bundler, { ...fees, verificationGasLimit: 123n });
+            expect(given.verificationGasLimit).toBe(123n);
+        });
+
+        test('later operations carry no setup', async () => {
             const account = Account.initializeNewAccount([publicKey]);
             const userOperation = await account.createUserOperation([transfer], undefined, undefined, { ...offline, nonce: 1n });
             expect(userOperation.factory).toBeNull();
             expect(userOperation.callData.toLowerCase()).not.toContain('e318b52b');
-            expect(userOperation.signature.slice(2 + 26, 2 + 26 + 64)).toBe(word(SIGNER_ADDRESS));
         });
 
-        test('an attached account takes the key in expectedSigners or in dummySignerSignaturePairs', async () => {
+        test('expectedSigners and dummySignerSignaturePairs take a key, for the owner that stands for it', async () => {
             const account = new Account('0x4444444444444444444444444444444444444444');
-            const byDefault = await account.createUserOperation([transfer], undefined, undefined, { ...offline, nonce: 5n });
-            expect(byteLength(byDefault.signature)).toBe(13 + 65); // an ECDSA dummy signature
 
             const expected = await account.createUserOperation([transfer], undefined, undefined, {
                 ...offline,
@@ -445,8 +475,8 @@ describe('ExperimentalSafeLeanSphincsAccount', () => {
             await expect(account.createUserOperation([transfer], undefined, undefined, offline)).rejects.toThrow(RangeError);
         });
 
-        test('without leanSPHINCS it is the operation of SafeMultiChainSigAccountV2', async () => {
-            const overrides = { ...offline, nonce: 0n };
+        test('with the signers of SafeMultiChainSigAccountV2 it is its operation', async () => {
+            const overrides = { ...offline, nonce: 0n, expectedSigners: [ecdsaOwner] };
             const account = Account.initializeNewAccount([ecdsaOwner]);
             const base = SafeMultiChainSigAccountV2.initializeNewAccount([ecdsaOwner]);
             expect(await account.createUserOperation([transfer], undefined, undefined, overrides)).toEqual(
@@ -494,6 +524,66 @@ describe('ExperimentalSafeLeanSphincsAccount', () => {
             expect(byteLength(pairs[0].signature)).toBe(65);
             expect(pairs[1]).toEqual(Verifier.createDummySignerSignaturePair(SIGNER_ADDRESS));
             expect(() => Account.createDummySignerSignaturePairForExpectedSigners([publicKey])).toThrow(/isInit/);
+        });
+
+        test('signUserOperation signs with a leanSPHINCS signer, for the owner that the operation tells', async () => {
+            const chainId = 11155111n;
+            const account = Account.initializeNewAccount([publicKey]);
+            const head = 2 + 2 * (13 + 65 + 32);
+            for (const [nonce, owner] of [[0n, SHARED_SIGNER], [1n, SIGNER_ADDRESS]]) {
+                const userOperation = await account.createUserOperation([transfer], undefined, undefined, { ...offline, nonce });
+                const signature = account.signUserOperation(userOperation, [signer], chainId);
+
+                expect(byteLength(signature)).toBe(13 + 65 + 32 + SIGNATURE_BYTES);
+                expect(signature.slice(2 + 26, 2 + 26 + 64)).toBe(word(owner));
+                const hash = account.getUserOperationEip712Hash(userOperation, chainId);
+                expect(Signer.verifyHash(publicKey, hash, `0x${signature.slice(head)}`)).toBe(true);
+                // the same signature as through the adapter and the ExternalSigner path
+                const external = fromExperimentalSafeLeanSphincs({ signer, isInit: nonce === 0n });
+                expect(signature).toBe(await account.signUserOperationWithSigners(userOperation, [external], chainId));
+                // which takes the signer as it is, too
+                expect(signature).toBe(await account.signUserOperationWithSigners(userOperation, [signer], chainId));
+            }
+        });
+
+        test('signUserOperation honours the validity window and an explicit isInit', async () => {
+            const chainId = 11155111n;
+            const account = Account.initializeNewAccount([publicKey]);
+            const userOperation = await account.createUserOperation([transfer], undefined, undefined, { ...offline, nonce: 1n });
+            const options = { validAfter: 100n, validUntil: 200n };
+            const signature = account.signUserOperation(userOperation, [signer], chainId, options);
+            const hash = account.getUserOperationEip712Hash(userOperation, chainId, options);
+            expect(Signer.verifyHash(publicKey, hash, `0x${signature.slice(-2 * SIGNATURE_BYTES)}`)).toBe(true);
+            expect(signature.slice(4, 28)).toBe('000000000064' + '0000000000c8');
+
+            const forced = account.signUserOperation(userOperation, [signer], chainId, { isInit: true });
+            expect(forced.slice(2 + 26, 2 + 26 + 64)).toBe(word(SHARED_SIGNER));
+        });
+
+        test('signUserOperation takes the private key of an ECDSA co-owner with a leanSPHINCS signer', async () => {
+            const chainId = 11155111n;
+            const privateKey = `0x${'12'.repeat(32)}`;
+            const account = new Account('0x4444444444444444444444444444444444444444');
+            const userOperation = await account.createUserOperation([transfer], undefined, undefined, { ...offline, nonce: 5n });
+
+            const both = account.signUserOperation(userOperation, [signer, privateKey], chainId);
+            expect(byteLength(both)).toBe(13 + 2 * 65 + 32 + SIGNATURE_BYTES);
+            // private keys alone: the signature of SafeMultiChainSigAccountV2
+            expect(account.signUserOperation(userOperation, [privateKey], chainId)).toBe(
+                new SafeMultiChainSigAccountV2(account.accountAddress).signUserOperation(userOperation, [privateKey], chainId),
+            );
+        });
+
+        test('signUserOperation rejects what is not a signer, and a signer that signs asynchronously', async () => {
+            const account = new Account('0x4444444444444444444444444444444444444444');
+            const userOperation = await account.createUserOperation([transfer], undefined, undefined, { ...offline, nonce: 5n });
+            expect(() => account.signUserOperation(userOperation, [publicKey], 1n)).toThrow(TypeError);
+            expect(() => account.signUserOperation(userOperation, [], 1n)).toThrow(RangeError);
+            const remote = { publicKey, signHash: async () => reference.signature };
+            expect(() => account.signUserOperation(userOperation, [remote], 1n)).toThrow(/signUserOperationWithSigners/);
+            // the asynchronous path takes it
+            const signature = await account.signUserOperationWithSigners(userOperation, [remote], 1n);
+            expect(`0x${signature.slice(-2 * SIGNATURE_BYTES)}`).toBe(reference.signature);
         });
 
         test('signs a user operation, for the hash that the Safe verifies', async () => {
@@ -574,6 +664,32 @@ describe('ExperimentalSafeLeanSphincsAccount', () => {
             const ecdsaPairs = () => [{ signer: ecdsaOwner, signature: `0x${'11'.repeat(65)}` }];
             expect(format(ops, ecdsaPairs())).toEqual(baseFormat(ops, ecdsaPairs()));
             expect(() => format([], [{ signer: publicKey, signature: reference.signature }])).toThrow(RangeError);
+        });
+
+        test('signUserOperations signs the Merkle root once, for the owner of each operation', async () => {
+            const ops = await operations();
+            const account = Account.initializeNewAccount([publicKey]);
+            const signatures = account.signUserOperations(ops, [signer]);
+            const root = Account.getMultiChainSingleSignatureUserOperationsEip712Hash(ops);
+
+            expect(signatures).toEqual(format(ops, [{ signer: publicKey, signature: signer.signHash(root) }]));
+            expect(signatures[0]).toContain(word(SHARED_SIGNER));
+            expect(signatures[1]).toContain(word(SIGNER_ADDRESS));
+            // one operation is signed as one
+            expect(account.signUserOperations([ops[0]], [signer])).toEqual([
+                account.signUserOperation(ops[0].userOperation, [signer], ops[0].chainId),
+            ]);
+        });
+
+        test('signUserOperationsWithSigners takes a leanSPHINCS signer, for operations of one kind', async () => {
+            const [first, later] = await operations();
+            const account = Account.initializeNewAccount([publicKey]);
+            const laterOps = [later, { ...later, chainId: 8453n }];
+            expect(await account.signUserOperationsWithSigners(laterOps, [signer])).toEqual(
+                account.signUserOperations(laterOps, [signer]),
+            );
+            // an ExternalSigner signs for one owner: a mix is for signUserOperations
+            await expect(account.signUserOperationsWithSigners([first, later], [signer])).rejects.toThrow(/signUserOperations/);
         });
 
         test('one signature of the Merkle root is the signature of every operation', async () => {

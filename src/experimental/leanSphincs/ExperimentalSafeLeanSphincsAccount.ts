@@ -1,6 +1,8 @@
 import type { Bundler } from "src/Bundler";
 import { Safe_L2_V1_5_0 } from "src/constants";
+import { privateKeyToAddress, signHash } from "src/ethereUtils";
 import { SafeAccountFactory } from "src/factory/SafeAccountFactory";
+import type { ExternalSigner, MultiOpSignContext } from "src/signer/types";
 import type { JsonRpcNode, Transport } from "src/transport";
 import type {
 	MetaTransaction,
@@ -8,6 +10,7 @@ import type {
 	StateOverrideSet,
 	UserOperationV9,
 } from "src/types";
+import { generateMerkleProofs } from "../../account/Safe/MerkleTree";
 import { SafeAccount } from "../../account/Safe/SafeAccount";
 import { SafeMultiChainSigAccountV1 } from "../../account/Safe/SafeMultiChainSigAccount";
 import { SafeMultiChainSigAccountV2 } from "../../account/Safe/SafeMultiChainSigAccountV2";
@@ -24,8 +27,10 @@ import type {
 import { fetchAccountNonce } from "../../utils";
 import type { ExperimentalLeanSphincsPublicKey } from "./ExperimentalLeanSphincsSigner";
 import {
+	type ExperimentalLeanSphincsKeySigner,
 	type ExperimentalLeanSphincsVerifierOverrides,
 	ExperimentalSafeLeanSphincsVerifier,
+	fromExperimentalSafeLeanSphincs,
 } from "./ExperimentalSafeLeanSphincsVerifier";
 
 /**
@@ -74,6 +79,24 @@ export type ExperimentalLeanSphincsSignatureOptions = SafeSignatureOptions &
 	ExperimentalLeanSphincsOverridesOption;
 
 /**
+ * What signs a user operation of an {@link ExperimentalSafeLeanSphincsAccount}:
+ * a leanSPHINCS signer (an `ExperimentalLeanSphincsSigner`, or anything with
+ * its `publicKey` and `signHash`), or the private key of an ECDSA owner.
+ */
+export type ExperimentalLeanSphincsOperationSigner = ExperimentalLeanSphincsKeySigner | string;
+
+/** Options for the signing methods of an {@link ExperimentalSafeLeanSphincsAccount}. */
+export type ExperimentalLeanSphincsSigningOptions = SafeSignatureOptions &
+	ExperimentalLeanSphincsOverridesOption & {
+		/**
+		 * Whether the operation is the one that deploys the Safe, in which a
+		 * leanSPHINCS key signs for the shared signer. By default: whether
+		 * the operation has a factory.
+		 */
+		isInit?: boolean;
+	};
+
+/**
  * A UserOperation to sign in a multi-operation (Merkle) signature of an
  * {@link ExperimentalSafeLeanSphincsAccount}, with its options.
  */
@@ -86,6 +109,15 @@ function isLeanSphincsPublicKey(signer: unknown): signer is ExperimentalLeanSphi
 		signer !== null &&
 		typeof (signer as ExperimentalLeanSphincsPublicKey).publicSeed === "string" &&
 		typeof (signer as ExperimentalLeanSphincsPublicKey).root === "string"
+	);
+}
+
+function isLeanSphincsKeySigner(signer: unknown): signer is ExperimentalLeanSphincsKeySigner {
+	return (
+		typeof signer === "object" &&
+		signer !== null &&
+		isLeanSphincsPublicKey((signer as ExperimentalLeanSphincsKeySigner).publicKey) &&
+		typeof (signer as ExperimentalLeanSphincsKeySigner).signHash === "function"
 	);
 }
 
@@ -129,15 +161,14 @@ function isEmptyFactory(factory: string | null | undefined): boolean {
  *
  * @example
  * const key = ExperimentalLeanSphincsSigner.fromSeed(seed);
+ *
+ * // a new account, or an existing one
  * const account = ExperimentalSafeLeanSphincsAccount.initializeNewAccount([key.publicKey]);
+ * const existing = new ExperimentalSafeLeanSphincsAccount(address);
+ *
  * const userOperation = await account.createUserOperation([tx], nodeRpc, bundlerRpc);
- * const signer = fromExperimentalSafeLeanSphincs({
- *   signer: key,
- *   isInit: userOperation.nonce === 0n,
- * });
- * userOperation.signature = await account.signUserOperationWithSigners(
- *   userOperation, [signer], chainId,
- * );
+ * userOperation.signature = account.signUserOperation(userOperation, [key], chainId);
+ * await account.sendUserOperation(userOperation, bundlerRpc);
  */
 export class ExperimentalSafeLeanSphincsAccount extends SafeMultiChainSigAccountV2 {
 	static readonly DEFAULT_LEAN_SPHINCS_CONTRACT_VERIFIER: string =
@@ -161,6 +192,26 @@ export class ExperimentalSafeLeanSphincsAccount extends SafeMultiChainSigAccount
 	protected leanSphincsInitPublicKey: ExperimentalLeanSphincsPublicKey | null = null;
 	/** The overrides of the signer contracts that the methods of this instance default to. */
 	protected leanSphincsOverrides: ExperimentalLeanSphincsVerifierOverrides;
+	/**
+	 * The dummy signer/signature pair that the gas of a user operation is
+	 * estimated with by default: one leanSPHINCS signature, as the Safe
+	 * account classes assume one ECDSA signature. Its signer is no owner of
+	 * any Safe, as theirs is not.
+	 */
+	static readonly DUMMY_SIGNER_SIGNATURE_PAIR: SignerSignaturePair =
+		ExperimentalSafeLeanSphincsVerifier.createDummySignerSignaturePair(
+			"0xfD90FAd33ee8b58f32c00aceEad1358e4AFC23f9",
+		);
+	/**
+	 * What is added to an estimated `verificationGasLimit` when the gas was
+	 * estimated with {@link DUMMY_SIGNER_SIGNATURE_PAIR}. That signature is
+	 * not of an owner, so its verification is not part of the estimation:
+	 * the verification of a leanSPHINCS signature by a Safe takes about
+	 * 160,000 gas, of which the margin that `SafeAccount` adds for a dummy
+	 * signer leaves some 15,000 uncovered (measured against the Voltaire
+	 * bundler). This covers them, with room.
+	 */
+	static readonly DUMMY_SIGNATURE_VERIFICATION_GAS_ALLOWANCE = 60_000n;
 
 	/**
 	 * Create an ExperimentalSafeLeanSphincsAccount instance for an existing deployed account.
@@ -456,10 +507,12 @@ export class ExperimentalSafeLeanSphincsAccount extends SafeMultiChainSigAccount
 	 * gas prices, estimates gas limits, and returns an unsigned UserOperation
 	 * ready for signing. As `SafeMultiChainSigAccountV2.createUserOperation`,
 	 * and for leanSPHINCS:
-	 * - `expectedSigners` and `dummySignerSignaturePairs` take leanSPHINCS
-	 *   public keys, for the gas estimation with signatures of their size;
-	 *   an account initialized with a leanSPHINCS key expects that key by
-	 *   default;
+	 * - by default the gas is estimated for one leanSPHINCS signature
+	 *   ({@link DUMMY_SIGNER_SIGNATURE_PAIR}), with
+	 *   {@link DUMMY_SIGNATURE_VERIFICATION_GAS_ALLOWANCE} added to the
+	 *   `verificationGasLimit`; for other signers (several, or an ECDSA
+	 *   co-owner), `expectedSigners` and `dummySignerSignaturePairs` take
+	 *   leanSPHINCS public keys;
 	 * - the first UserOperation of an account initialized with a leanSPHINCS
 	 *   key starts with the two transactions that replace the shared signer
 	 *   by the signer proxy of the key.
@@ -484,23 +537,37 @@ export class ExperimentalSafeLeanSphincsAccount extends SafeMultiChainSigAccount
 		} = overrides;
 		let expectedSigners = expectedSignersOverride;
 		let dummySignerSignaturePairs = dummySignerSignaturePairsOverride;
-		if (
-			expectedSigners == null &&
-			dummySignerSignaturePairs == null &&
-			this.leanSphincsInitPublicKey != null
-		) {
-			expectedSigners = [this.leanSphincsInitPublicKey];
+		const cls = this.constructor as typeof ExperimentalSafeLeanSphincsAccount;
+		// The default of this account: one leanSPHINCS signature.
+		const usesDefaultDummy = expectedSigners == null && dummySignerSignaturePairs == null;
+		if (usesDefaultDummy) {
+			dummySignerSignaturePairs = [{ ...cls.DUMMY_SIGNER_SIGNATURE_PAIR }];
 		}
+		// Its verification is not part of the estimation: make room for it,
+		// in a verificationGasLimit that was estimated.
+		const withAllowance = (userOperation: UserOperationV9): UserOperationV9 =>
+			usesDefaultDummy &&
+			baseOverrides.verificationGasLimit == null &&
+			baseOverrides.skipGasEstimation !== true
+				? {
+						...userOperation,
+						verificationGasLimit:
+							userOperation.verificationGasLimit + cls.DUMMY_SIGNATURE_VERIFICATION_GAS_ALLOWANCE,
+					}
+				: userOperation;
+
 		const usesLeanSphincs =
 			this.leanSphincsInitPublicKey != null ||
 			(expectedSigners ?? []).some(isLeanSphincsPublicKey) ||
 			(dummySignerSignaturePairs ?? []).some((pair) => isLeanSphincsPublicKey(pair.signer));
 		if (!usesLeanSphincs) {
-			return super.createUserOperation(transactions, providerRpc, bundlerRpc, {
-				...baseOverrides,
-				expectedSigners: expectedSigners as Signer[] | undefined,
-				dummySignerSignaturePairs: dummySignerSignaturePairs as SignerSignaturePair[] | undefined,
-			});
+			return withAllowance(
+				await super.createUserOperation(transactions, providerRpc, bundlerRpc, {
+					...baseOverrides,
+					expectedSigners: expectedSigners as Signer[] | undefined,
+					dummySignerSignaturePairs: dummySignerSignaturePairs as SignerSignaturePair[] | undefined,
+				}),
+			);
 		}
 
 		// Whether this operation is the first decides the owner that stands
@@ -515,7 +582,6 @@ export class ExperimentalSafeLeanSphincsAccount extends SafeMultiChainSigAccount
 		}
 		const isInit = await this.isFirstOperation(nonce, baseOverrides.factory, providerRpc);
 		const leanSphincsOverrides = this.resolveLeanSphincsOverrides(experimentalLeanSphincsOverrides);
-		const cls = this.constructor as typeof ExperimentalSafeLeanSphincsAccount;
 
 		if (isInit && this.leanSphincsInitPublicKey != null) {
 			transactions = [
@@ -545,27 +611,31 @@ export class ExperimentalSafeLeanSphincsAccount extends SafeMultiChainSigAccount
 			expectedSigners = undefined;
 		}
 
-		return super.createUserOperation(transactions, providerRpc, bundlerRpc, {
-			...baseOverrides,
-			nonce,
-			// both set is an error that the base class reports
-			expectedSigners: expectedSigners as Signer[] | undefined,
-			dummySignerSignaturePairs:
-				dummySignerSignaturePairs == null
-					? undefined
-					: ExperimentalSafeLeanSphincsAccount.toSafeSignerSignaturePairs(
-							dummySignerSignaturePairs,
-							isInit,
-							leanSphincsOverrides,
-						),
-		});
+		return withAllowance(
+			await super.createUserOperation(transactions, providerRpc, bundlerRpc, {
+				...baseOverrides,
+				nonce,
+				// both set is an error that the base class reports
+				expectedSigners: expectedSigners as Signer[] | undefined,
+				dummySignerSignaturePairs:
+					dummySignerSignaturePairs == null
+						? undefined
+						: ExperimentalSafeLeanSphincsAccount.toSafeSignerSignaturePairs(
+								dummySignerSignaturePairs,
+								isInit,
+								leanSphincsOverrides,
+							),
+			}),
+		);
 	}
 
 	/**
 	 * Estimate gas limits for a UserOperation. As
 	 * `SafeMultiChainSigAccountV2.estimateUserOperationGas`, with
 	 * `expectedSigners` and `dummySignerSignaturePairs` that take
-	 * leanSPHINCS public keys.
+	 * leanSPHINCS public keys, and, for an operation without a signature
+	 * and without them, for one leanSPHINCS signature, as
+	 * {@link createUserOperation}.
 	 *
 	 * @param userOperation - The UserOperation to estimate gas for
 	 * @param bundlerRpc - Bundler RPC URL for gas estimation
@@ -594,6 +664,13 @@ export class ExperimentalSafeLeanSphincsAccount extends SafeMultiChainSigAccount
 		const leanSphincsOverrides = this.resolveLeanSphincsOverrides(experimentalLeanSphincsOverrides);
 		const cls = this.constructor as typeof ExperimentalSafeLeanSphincsAccount;
 
+		const usesDefaultDummy =
+			expectedSigners == null &&
+			dummySignerSignaturePairs == null &&
+			userOperation.signature.length < 3;
+		if (usesDefaultDummy) {
+			dummySignerSignaturePairs = [{ ...cls.DUMMY_SIGNER_SIGNATURE_PAIR }];
+		}
 		if (
 			expectedSigners != null &&
 			dummySignerSignaturePairs == null &&
@@ -605,18 +682,26 @@ export class ExperimentalSafeLeanSphincsAccount extends SafeMultiChainSigAccount
 			);
 			expectedSigners = undefined;
 		}
-		return super.estimateUserOperationGas(userOperation, bundlerRpc, {
-			...baseOverrides,
-			expectedSigners: expectedSigners as Signer[] | undefined,
-			dummySignerSignaturePairs:
-				dummySignerSignaturePairs == null
-					? undefined
-					: ExperimentalSafeLeanSphincsAccount.toSafeSignerSignaturePairs(
-							dummySignerSignaturePairs,
-							isInit,
-							leanSphincsOverrides,
-						),
-		});
+		const [preVerificationGas, verificationGasLimit, callGasLimit] =
+			await super.estimateUserOperationGas(userOperation, bundlerRpc, {
+				...baseOverrides,
+				expectedSigners: expectedSigners as Signer[] | undefined,
+				dummySignerSignaturePairs:
+					dummySignerSignaturePairs == null
+						? undefined
+						: ExperimentalSafeLeanSphincsAccount.toSafeSignerSignaturePairs(
+								dummySignerSignaturePairs,
+								isInit,
+								leanSphincsOverrides,
+							),
+			});
+		return [
+			preVerificationGas,
+			usesDefaultDummy
+				? verificationGasLimit + cls.DUMMY_SIGNATURE_VERIFICATION_GAS_ALLOWANCE
+				: verificationGasLimit,
+			callGasLimit,
+		];
 	}
 
 	// ------------------------------------------------------------------
@@ -778,6 +863,256 @@ export class ExperimentalSafeLeanSphincsAccount extends SafeMultiChainSigAccount
 			}
 			return signatures[index];
 		});
+	}
+
+	// ------------------------------------------------------------------
+	// signing
+	// ------------------------------------------------------------------
+
+	/** Each signer's signature of a hash, as a pair: a leanSPHINCS key signs it, an ECDSA private key too. */
+	private static signHashWithSigners(
+		hash: string,
+		signers: ExperimentalLeanSphincsOperationSigner[],
+		method: string,
+	): ExperimentalLeanSphincsSignerSignaturePair[] {
+		if (signers.length < 1) {
+			throw new RangeError("There should be at least one signer");
+		}
+		return signers.map((signer) => {
+			if (typeof signer === "string") {
+				return {
+					signer: privateKeyToAddress(signer),
+					signature: signHash(signer, hash).serialized,
+				};
+			}
+			if (!isLeanSphincsKeySigner(signer)) {
+				throw new TypeError(
+					`${method}: a signer is a leanSPHINCS signer (with its publicKey and signHash) ` +
+						"or the private key of an ECDSA owner",
+				);
+			}
+			const signature = signer.signHash(hash);
+			if (typeof signature !== "string") {
+				throw new TypeError(
+					`${method}: this leanSPHINCS signer signs asynchronously, ` +
+						`use ${method}WithSigners for it`,
+				);
+			}
+			return { signer: signer.publicKey, signature };
+		});
+	}
+
+	/**
+	 * Sign a UserOperation with leanSPHINCS signers: the signing method of
+	 * this account. Each signer signs the hash that the Safe verifies, and
+	 * the signatures are formatted for the owners that stand for the keys:
+	 * the shared signer in the operation that deploys the Safe, the signer
+	 * proxy of each key afterwards, which the operation itself tells.
+	 *
+	 * The private key of an ECDSA owner can be given in place of a signer,
+	 * for a Safe that such an owner co-signs for.
+	 *
+	 * @param userOperation - UserOperation to sign
+	 * @param signers - the leanSPHINCS signers (and ECDSA private keys), one per owner that signs, in any order
+	 * @param chainId - target chain id
+	 * @param options - timing and module address, and overrides of what the operation tells
+	 * @returns signature
+	 *
+	 * @example
+	 * const key = ExperimentalLeanSphincsSigner.fromSeed(seed);
+	 * userOperation.signature = account.signUserOperation(userOperation, [key], chainId);
+	 */
+	public signUserOperation(
+		userOperation: UserOperationV9,
+		signers: ExperimentalLeanSphincsOperationSigner[],
+		chainId: bigint,
+		options: ExperimentalLeanSphincsSigningOptions = {},
+	): string {
+		if (signers.every((signer): signer is string => typeof signer === "string")) {
+			return super.signUserOperation(userOperation, signers, chainId, options);
+		}
+		if (options.multiChainMerkleProof != null && options.multiChainMerkleProof.length > 0) {
+			throw new RangeError(
+				"signUserOperation does not accept multiChainMerkleProof; use signUserOperations for multi-op Merkle signatures",
+			);
+		}
+		const hash = this.getUserOperationEip712Hash(userOperation, chainId, {
+			validAfter: options.validAfter,
+			validUntil: options.validUntil,
+			safe4337ModuleAddress: options.safe4337ModuleAddress,
+		});
+		return this.formatUserOperationSignature(
+			ExperimentalSafeLeanSphincsAccount.signHashWithSigners(hash, signers, "signUserOperation"),
+			{ ...options, isInit: options.isInit ?? !isEmptyFactory(userOperation.factory) },
+		);
+	}
+
+	/**
+	 * Sign a list of UserOperations with leanSPHINCS signers, under one
+	 * signature: each signer signs the Merkle root of the operations once.
+	 * As `signUserOperation`, each operation tells the owner that a key
+	 * signs for in it, so operations that deploy their Safe and operations
+	 * that do not can be signed together.
+	 *
+	 * @param userOperationsToSign - the UserOperations to sign, each with its chain id and, optionally, its validity window
+	 * @param signers - the leanSPHINCS signers (and ECDSA private keys), one per owner that signs, in any order
+	 * @returns one signature per UserOperation, in the same order
+	 */
+	public signUserOperations(
+		userOperationsToSign: ExperimentalLeanSphincsUserOperationToSign[],
+		signers: ExperimentalLeanSphincsOperationSigner[],
+	): string[] {
+		if (signers.every((signer): signer is string => typeof signer === "string")) {
+			return super.signUserOperations(userOperationsToSign, signers);
+		}
+		if (userOperationsToSign.length < 1) {
+			throw new RangeError("There should be at least one userOperationsToSign");
+		}
+		const isInitOf = (userOperationToSign: ExperimentalLeanSphincsUserOperationToSign) =>
+			userOperationToSign.webAuthnSignatureOverrides?.isInit ??
+			!isEmptyFactory(userOperationToSign.userOperation.factory);
+		if (userOperationsToSign.length === 1) {
+			const [only] = userOperationsToSign;
+			return [
+				this.signUserOperation(only.userOperation, signers, only.chainId, {
+					validAfter: only.validAfter,
+					validUntil: only.validUntil,
+					isInit: isInitOf(only),
+					experimentalLeanSphincsOverrides: only.experimentalLeanSphincsOverrides,
+				}),
+			];
+		}
+
+		const context = {
+			safe4337ModuleAddress: this.safe4337ModuleAddress,
+			entrypointAddress: this.entrypointAddress,
+		};
+		const [, proofs] = generateMerkleProofs(
+			userOperationsToSign.map((userOperationToSign) =>
+				SafeAccount.getUserOperationEip712Hash_V9(
+					userOperationToSign.userOperation,
+					userOperationToSign.chainId,
+					{
+						validAfter: userOperationToSign.validAfter,
+						validUntil: userOperationToSign.validUntil,
+						...context,
+					},
+				),
+			),
+		);
+		const signerSignaturePairs = ExperimentalSafeLeanSphincsAccount.signHashWithSigners(
+			SafeMultiChainSigAccountV1.getMultiChainSingleSignatureUserOperationsEip712Hash(
+				userOperationsToSign,
+				context,
+			),
+			signers,
+			"signUserOperations",
+		);
+		return userOperationsToSign.map((userOperationToSign, index) =>
+			SafeMultiChainSigAccountV2.formatSignaturesToUseroperationSignature(
+				ExperimentalSafeLeanSphincsAccount.toSafeSignerSignaturePairs(
+					signerSignaturePairs,
+					isInitOf(userOperationToSign),
+					this.resolveLeanSphincsOverrides(userOperationToSign.experimentalLeanSphincsOverrides),
+				),
+				{
+					validAfter: userOperationToSign.validAfter,
+					validUntil: userOperationToSign.validUntil,
+					isMultiChainSignature: true,
+					multiChainMerkleProof: proofs[index],
+				},
+			),
+		);
+	}
+
+	/**
+	 * Sign a UserOperation with {@link ExternalSigner}s, as
+	 * `SafeMultiChainSigAccountV2.signUserOperationWithSigners`, and with
+	 * leanSPHINCS signers given as they are (anything with the `publicKey`
+	 * and a `signHash`, which can be asynchronous: a signer that lives
+	 * elsewhere). The operation tells the owner that a key signs for.
+	 *
+	 * @param userOperation - UserOperation to sign
+	 * @param signers - one ExternalSigner or leanSPHINCS signer per owner that signs (any order)
+	 * @param chainId - target chain id
+	 * @param options - timing and module address, and overrides of what the operation tells
+	 * @returns Promise resolving to the formatted signature string
+	 */
+	public signUserOperationWithSigners(
+		userOperation: UserOperationV9,
+		signers: ReadonlyArray<ExternalSigner | ExperimentalLeanSphincsKeySigner>,
+		chainId: bigint,
+		options: ExperimentalLeanSphincsSigningOptions = {},
+	): Promise<string> {
+		const isInit = options.isInit ?? !isEmptyFactory(userOperation.factory);
+		const overrides = this.resolveLeanSphincsOverrides(options.experimentalLeanSphincsOverrides);
+		return super.signUserOperationWithSigners(
+			userOperation,
+			signers.map((signer) =>
+				isLeanSphincsKeySigner(signer)
+					? (fromExperimentalSafeLeanSphincs({ signer, isInit, ...overrides }) as ExternalSigner)
+					: signer,
+			),
+			chainId,
+			options,
+		);
+	}
+
+	/**
+	 * Sign a list of UserOperations under one signature with
+	 * {@link ExternalSigner}s, as
+	 * `SafeMultiChainSigAccountV2.signUserOperationsWithSigners`, and with
+	 * leanSPHINCS signers given as they are.
+	 *
+	 * An ExternalSigner signs for one owner address, so with a leanSPHINCS
+	 * signer the operations have to be all operations that deploy their
+	 * Safe, or all operations that do not: for a mix, use
+	 * {@link signUserOperations}.
+	 *
+	 * @param userOperationsToSign - UserOperations + chain IDs + validity windows
+	 * @param signers - one ExternalSigner or leanSPHINCS signer per owner that signs (any order)
+	 * @returns one signature per input UserOperation, in the same order
+	 */
+	public async signUserOperationsWithSigners(
+		userOperationsToSign: ExperimentalLeanSphincsUserOperationToSign[],
+		signers: ReadonlyArray<
+			ExternalSigner<MultiOpSignContext<UserOperationV9>> | ExperimentalLeanSphincsKeySigner
+		>,
+	): Promise<string[]> {
+		if (!signers.some(isLeanSphincsKeySigner)) {
+			return super.signUserOperationsWithSigners(
+				userOperationsToSign,
+				signers as ExternalSigner<MultiOpSignContext<UserOperationV9>>[],
+			);
+		}
+		const inits = new Set(
+			userOperationsToSign.map(
+				(userOperationToSign) =>
+					userOperationToSign.webAuthnSignatureOverrides?.isInit ??
+					!isEmptyFactory(userOperationToSign.userOperation.factory),
+			),
+		);
+		if (inits.size > 1) {
+			throw new RangeError(
+				"signUserOperationsWithSigners: these operations mix operations that deploy their Safe, " +
+					"in which a leanSPHINCS key signs for the shared signer, and operations that do not. " +
+					"Use signUserOperations for them.",
+			);
+		}
+		const isInit = inits.has(true);
+		const overrides = this.resolveLeanSphincsOverrides();
+		return super.signUserOperationsWithSigners(
+			userOperationsToSign,
+			signers.map((signer) =>
+				isLeanSphincsKeySigner(signer)
+					? (fromExperimentalSafeLeanSphincs({
+							signer,
+							isInit,
+							...overrides,
+						}) as ExternalSigner<MultiOpSignContext<UserOperationV9>>)
+					: signer,
+			),
+		);
 	}
 
 	// ------------------------------------------------------------------
