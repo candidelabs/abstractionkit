@@ -287,3 +287,4 @@ export {
 	ExperimentalSafeWebAuthnMlDsaVerifier,
 	fromExperimentalSafeWebAuthnMlDsa,
 } from "./experimental/webAuthnMlDsa/ExperimentalSafeWebAuthnMlDsaVerifier";
+export { ExperimentalFalconSigner } from "./experimental/falcon/ExperimentalFalconSigner";
