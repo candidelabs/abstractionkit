@@ -79,6 +79,7 @@ const signatures = account.signUserOperations(
 Other signers:
 
 - **An ECDSA co-owner** signs with its private key, next to the leanSPHINCS signer: `account.signUserOperation(userOperation, [key, privateKey], chainId)`.
+- **The key of a passkey**: `ExperimentalLeanSphincsSigner.fromPasskeyPrf(prfOutput)` makes the key of the secret that a passkey gives through the PRF extension of WebAuthn. See [post-quantum.md](./post-quantum.md#a-passkey-as-the-source-of-a-key).
 - **A leanSPHINCS signer that lives elsewhere** is any object with the `publicKey` and an asynchronous `signHash(hash)` that returns the signature of `hash || 0x2ee407d5`: pass it to `signUserOperationWithSigners`, which also takes the `ExternalSigner`s of the SDK.
 
 What to know before using it:

@@ -20,6 +20,40 @@ abstractionkit has accounts whose owners are post-quantum keys, for the EntryPoi
 
 A Safe is owned through a signer contract, as with a passkey: the shared signer of the scheme in the user operation that creates the Safe, the signer proxy of the key afterwards. A simple account has its key in place of the ECDSA owner of the `SimpleAccount` of the ERC-4337 reference, and nothing else: no other owner, no recovery.
 
+## A passkey as the source of a key
+
+A passkey signs with P-256, which a quantum computer breaks, and no phone makes passkeys of a post-quantum algorithm yet. But a passkey can hold the secret of a post-quantum key. The PRF extension of WebAuthn has the authenticator give back a secret for a value that the application gives, behind the user verification of the device: a keyed hash (HMAC-SHA-256) with a secret of the passkey, which is not its P-256 key. The SDK makes the seed of a leanSPHINCS (or Falcon) key of it, and the key signs in software.
+
+```ts
+import {
+  ExperimentalLeanSphincsSigner,
+  ExperimentalSafeLeanSphincsAccount,
+  experimentalRequestPasskeyPrfOutput,
+} from "abstractionkit";
+
+// the passkey is created with the extension: extensions: { prf: {} }
+
+// at every session: ask the passkey (Face ID, a fingerprint), and make the key
+const prfOutput = await experimentalRequestPasskeyPrfOutput({ rpId: "example.com", credentialId });
+const key = ExperimentalLeanSphincsSigner.fromPasskeyPrf(prfOutput);
+
+const account = ExperimentalSafeLeanSphincsAccount.initializeNewAccount([key.publicKey]);
+const userOperation = await account.createUserOperation([tx], nodeRpc, bundlerRpc);
+userOperation.signature = account.signUserOperation(userOperation, [key], chainId);
+```
+
+- **The passkey signs nothing that goes on chain**, and its public key owns nothing: the owner of the account is the leanSPHINCS key.
+- **The same passkey gives the same key**, on every device that has it, as long as it is asked with the same input (`prfInput`, a constant of the SDK by default) for the same relying party.
+- **A passkey gives several keys**: `fromPasskeyPrf(prfOutput, { index: 1 })` is the next one, to replace a key with before it has signed 340,000 messages.
+- **`experimentalCreatePasskeyPrfExtension` and `experimentalGetPasskeyPrfOutput`** are the two halves of `experimentalRequestPasskeyPrfOutput`, for an application that calls `navigator.credentials.get` itself.
+
+What to know before using it:
+
+- **The key is in the memory of the application** while it signs, and so is the PRF output: neither is held by the authenticator, as the private key of a passkey is. Whoever runs code in the page can take them.
+- **The passkey is the only copy.** A passkey that is deleted, or not synchronised to a new device, takes the key with it.
+- **Not every authenticator has the PRF extension**: `experimentalGetPasskeyPrfOutput` throws when the credential has no output.
+- **What it rests on** is the keyed hash of the authenticator and how its secret is kept and synchronised, not on P-256. That is a reasoned claim, not an audited one.
+
 ## Gas
 
 Each account sends two user operations: the one that creates it, and one that follows. Both transfer ETH. Next to the post-quantum accounts are the ones that they are alternatives to: a Safe with an ECDSA owner, a Safe with a passkey, and the simple account of an ECDSA key (EIP-7702).
