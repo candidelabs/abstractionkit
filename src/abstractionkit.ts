@@ -265,6 +265,7 @@ export type {
 	ExperimentalFalconKeySigner,
 	ExperimentalFalconPublicKey,
 } from "./experimental/falcon/types";
+export { ExperimentalFalconSigner } from "./experimental/falcon/ExperimentalFalconSigner";
 export type {
 	ExperimentalFalconSafeInitializerParams,
 	ExperimentalFalconVerifierOverrides,
@@ -274,7 +275,6 @@ export {
 	ExperimentalSafeFalconVerifier,
 	fromExperimentalSafeFalcon,
 } from "./experimental/falcon/ExperimentalSafeFalconVerifier";
-export type { ExperimentalSharedSignerSafeInitializerParams } from "./experimental/safeSignerContracts";
 export type {
 	ExperimentalWebAuthnMlDsaAssertion,
 	ExperimentalWebAuthnMlDsaKeySigner,
@@ -287,10 +287,18 @@ export {
 	ExperimentalSafeWebAuthnMlDsaVerifier,
 	fromExperimentalSafeWebAuthnMlDsa,
 } from "./experimental/webAuthnMlDsa/ExperimentalSafeWebAuthnMlDsaVerifier";
-export { ExperimentalFalconSigner } from "./experimental/falcon/ExperimentalFalconSigner";
 export type {
 	ExperimentalPostQuantumKeySigner,
 	ExperimentalPostQuantumPublicKey,
 	ExperimentalPostQuantumSafeInitializerParams,
 	ExperimentalPostQuantumVerifierOverrides,
 } from "./experimental/postQuantum";
+export type { ExperimentalSharedSignerSafeInitializerParams } from "./experimental/safeSignerContracts";
+export type {
+	ExperimentalSimplePostQuantumCreateUserOperationOverrides,
+	ExperimentalSimplePostQuantumInitOverrides,
+} from "./experimental/simple/ExperimentalSimplePostQuantumAccount";
+export { ExperimentalSimplePostQuantumAccount } from "./experimental/simple/ExperimentalSimplePostQuantumAccount";
+export type { ExperimentalSimpleLeanSphincsKeySigner } from "./experimental/simple/ExperimentalSimpleLeanSphincsAccount";
+export { ExperimentalSimpleLeanSphincsAccount } from "./experimental/simple/ExperimentalSimpleLeanSphincsAccount";
+export { ExperimentalSimpleFalconAccount } from "./experimental/simple/ExperimentalSimpleFalconAccount";
