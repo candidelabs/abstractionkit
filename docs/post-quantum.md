@@ -114,3 +114,9 @@ What they are not:
 - **Not the cost on a rollup**, where the calldata of an operation is paid for as data of the layer 1: there the sizes of the signatures matter more than this table says.
 - **Not what the next fork prices**: the cost of calldata and of new state is changing ([EIP-7623](https://eips.ethereum.org/EIPS/eip-7623), [EIP-8037](https://eips.ethereum.org/EIPS/eip-8037)), and with it what the largest signatures and the public key contract cost.
 - **Not exact to the unit**: a signature is random bytes, and the gas of its calldata depends on how many are zero.
+
+## Acknowledgements
+
+- **[lean-sphincs](https://github.com/ethereum/lean-sphincs)**, of the Ethereum Foundation: the leanSPHINCS scheme and its Solidity verifier.
+- **[ETHFALCON](https://github.com/ZKNoxHQ/ETHFALCON)**, of ZKNOX: the Falcon-512 verifier with a Keccak-based hash-to-point, and its reference signer.
+- **[ETHDILITHIUM](https://github.com/ZKNoxHQ/ETHDILITHIUM)**, of ZKNOX: the ML-DSA-44 verifier, and the expanded form of the public key that it reads.
