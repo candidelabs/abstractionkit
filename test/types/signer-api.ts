@@ -1,14 +1,24 @@
 import type { HDAccount, LocalAccount, PrivateKeyAccount } from "viem";
 import {
+	type ExperimentalFalconKeySigner,
 	ExperimentalLeanSphincsSigner,
+	type ExperimentalPostQuantumPublicKey,
+	ExperimentalFalconSigner,
+	ExperimentalSafeFalconVerifier,
 	ExperimentalSafeLeanSphincsAccount,
 	ExperimentalSafeLeanSphincsVerifier,
+	ExperimentalSafeWebAuthnMlDsaVerifier,
+	ExperimentalSimpleFalconAccount,
+	ExperimentalSimpleLeanSphincsAccount,
+	type ExperimentalWebAuthnMlDsaKeySigner,
+	type ExternalSigner,
 	fromEthersWallet,
+	fromExperimentalSafeFalcon,
 	fromExperimentalSafeLeanSphincs,
+	fromExperimentalSafeWebAuthnMlDsa,
 	fromPrivateKey,
 	fromSafeWebauthn,
 	fromViem,
-	type ExternalSigner,
 	type MultiOpSignContext,
 	SafeMultiChainSigAccountV1,
 	SafeMultiChainSigAccountV2,
@@ -241,3 +251,84 @@ const fromHdAccount: ExternalSigner<unknown> = fromViem(hdAccount);
 void fromLocalAccount;
 void fromPrivateKeyAccount;
 void fromHdAccount;
+
+// Experimental Falcon and WebAuthn ML-DSA: the SDK signs with neither, a
+// signer is an object with the public key and what signs.
+const falconSigner: ExperimentalFalconKeySigner = {
+	publicKey: { falconPublicKey: "0x00" },
+	signMessage: async () => signature,
+};
+const mlDsaSigner: ExperimentalWebAuthnMlDsaKeySigner = {
+	publicKey: { expandedPublicKey: "0x00" },
+	signChallenge: () => ({ authenticatorData: "0x", clientDataFields: "", signature }),
+};
+const falconExternalSigner: ExternalSigner<unknown> = fromExperimentalSafeFalcon({
+	signer: falconSigner,
+	isInit: true,
+	falconVerifier: address,
+});
+void falconExternalSigner;
+const mlDsaExternalSigner: ExternalSigner<unknown> = fromExperimentalSafeWebAuthnMlDsa({
+	signer: mlDsaSigner,
+	isInit: false,
+	webAuthnMlDsaSignerFactory: address,
+});
+void mlDsaExternalSigner;
+const falconOwner: string = ExperimentalSafeFalconVerifier.createSignerAddress(falconSigner.publicKey);
+const mlDsaOwner: string = ExperimentalSafeWebAuthnMlDsaVerifier.createSignerAddress(
+	mlDsaSigner.publicKey,
+);
+void [falconOwner, mlDsaOwner];
+
+// The experimental Safe account takes them wherever it takes a leanSPHINCS key.
+const postQuantumKeys: ExperimentalPostQuantumPublicKey[] = [
+	falconSigner.publicKey,
+	mlDsaSigner.publicKey,
+	leanSphincsKey.publicKey,
+];
+void postQuantumKeys;
+const falconSafe: ExperimentalSafeLeanSphincsAccount =
+	ExperimentalSafeLeanSphincsAccount.initializeNewAccount([falconSigner.publicKey, address], {
+		experimentalLeanSphincsOverrides: { falconSharedSigner: address, webAuthnMlDsaVerifier: address },
+	});
+void falconSafe.createUserOperation([], undefined, undefined, {
+	expectedSigners: [falconSigner.publicKey, mlDsaSigner.publicKey, address],
+});
+const falconSafeSignature: Promise<string> = falconSafe.signUserOperationWithSigners(
+	{} as UserOperationV9,
+	[falconSigner, mlDsaSigner, leanSphincsKey],
+	1n,
+);
+void falconSafeSignature;
+
+// The experimental simple accounts: a key in place of the ECDSA owner.
+const simpleLeanSphincs: ExperimentalSimpleLeanSphincsAccount =
+	ExperimentalSimpleLeanSphincsAccount.initializeNewAccount(leanSphincsKey.publicKey, { salt: 1n });
+const simpleLeanSphincsSignature: string = simpleLeanSphincs.signUserOperation(
+	{} as UserOperationV9,
+	leanSphincsKey,
+	1n,
+);
+void simpleLeanSphincsSignature;
+const simpleFalcon: ExperimentalSimpleFalconAccount = new ExperimentalSimpleFalconAccount(address);
+const simpleFalconSignature: Promise<string> = simpleFalcon.signUserOperationWithSigner(
+	{} as UserOperationV9,
+	falconSigner,
+	1n,
+);
+void simpleFalconSignature;
+const simpleOperation: Promise<UserOperationV9> = simpleFalcon.createUserOperation(
+	[simpleFalcon.createSetPublicKeyMetaTransaction(falconSigner.publicKey)],
+	undefined,
+	undefined,
+	{ nonce: 1n },
+);
+void simpleOperation;
+
+// The Falcon signer of the SDK is a Falcon key signer, and the ML-DSA helper expands a public key.
+const sdkFalconSigner: ExperimentalFalconKeySigner = ExperimentalFalconSigner.fromSeed(new Uint8Array(32));
+const sdkFalconSignature: string = ExperimentalFalconSigner.fromSeed("0x00").signMessage("0x00");
+void [sdkFalconSigner, sdkFalconSignature];
+const expandedMlDsaKey: ExperimentalPostQuantumPublicKey =
+	ExperimentalSafeWebAuthnMlDsaVerifier.expandPublicKey(new Uint8Array(1312));
+void expandedMlDsaKey;
