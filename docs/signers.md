@@ -92,3 +92,78 @@ What to know before using it:
 - **One leanSPHINCS owner at creation.** A new account takes one leanSPHINCS key, as its first owner, with ECDSA owners; add other keys, or a passkey, afterwards.
 
 The other Safe account classes do not take leanSPHINCS public keys. With them, an owner is the address of its signer contract (`ExperimentalSafeLeanSphincsVerifier.createSignerAddress`), and its signature a contract signature (`createSignerSignaturePair`, `createDummySignerSignaturePair`, or the `ExternalSigner` of `fromExperimentalSafeLeanSphincs`); `ExperimentalSafeLeanSphincsVerifier` holds those helpers, which the account class is built on.
+
+## Experimental: Falcon and WebAuthn ML-DSA owners of a Safe
+
+> **Experimental — not ready for production.** The signer contracts ([Safe Falcon signer](https://github.com/candidelabs/safe-falcon-signer), [Safe WebAuthn ML-DSA signer](https://github.com/candidelabs/safe-webauthn-mldsa-signer)) and the verifiers they call ([ZKNOX's ETHFALCON](https://github.com/ZKNoxHQ/ETHFALCON) and [ETHDILITHIUM](https://github.com/ZKNoxHQ/ETHDILITHIUM)) are not audited, and are deployed only where somebody ran their deployment script.
+
+`ExperimentalSafeLeanSphincsAccount` also takes, wherever it takes a leanSPHINCS public key or signer:
+
+- **a Falcon-512 public key**, `{ falconPublicKey }`: the 1024 bytes of the key in the NTT domain, as ZKNOX's ETHFALCON verifier takes it. ETHFALCON is not the Falcon of NIST: its hash-to-point is Keccak-based;
+- **the public key of a WebAuthn credential of the ML-DSA-44 algorithm**, `{ expandedPublicKey }`: the key as ZKNOX's ML-DSA verifier reads it, some 22,400 bytes.
+
+Each is handled as a leanSPHINCS key is: the shared signer of its scheme in the user operation that creates the Safe, its signer proxy afterwards.
+
+A Falcon signer is an `ExperimentalFalconSigner`, or any object with the `publicKey` and a `signMessage`; a WebAuthn ML-DSA signer is an object that asks an authenticator, which the SDK does not stand in for:
+
+```ts
+import {
+  ExperimentalFalconSigner,
+  ExperimentalSafeLeanSphincsAccount,
+  ExperimentalSafeWebAuthnMlDsaVerifier,
+} from "abstractionkit";
+
+// Falcon: a key from a secret seed of 32 bytes. This takes a second or two.
+const falconSigner = ExperimentalFalconSigner.fromSeed(seed);
+
+// WebAuthn ML-DSA: the 1312-byte public key of the credential, expanded as the verifier reads it,
+// and signChallenge, which asks the authenticator for an assertion of the challenge
+const passkey = {
+  publicKey: ExperimentalSafeWebAuthnMlDsaVerifier.expandPublicKey(credentialPublicKey),
+  signChallenge: async (challenge) => ({ authenticatorData, clientDataFields, signature }),
+};
+
+const account = ExperimentalSafeLeanSphincsAccount.initializeNewAccount([falconSigner.publicKey]);
+const userOperation = await account.createUserOperation([tx], nodeRpc, bundlerRpc);
+userOperation.signature = await account.signUserOperationWithSigners(userOperation, [falconSigner], chainId);
+```
+
+What to know before using them:
+
+- **An account attached by its address has to be told the key that signs.** The gas of a user operation is estimated with a dummy signature, whose verification stops before the verifier is called, and a fixed allowance is added to the `verificationGasLimit` for it: 1.5 million gas for Falcon, 9.4 million for ML-DSA. An account made with `initializeNewAccount` knows its key; `new ExperimentalSafeLeanSphincsAccount(address)` estimates for a leanSPHINCS signature unless `createUserOperation` gets `expectedSigners: [publicKey]`.
+- **ML-DSA is at the limit of what a bundler accepts.** Its verification takes about 8 million gas, and the Voltaire bundler refuses a `verificationGasLimit` over 10 million.
+- **The public key contract of an ML-DSA key comes first.** The verifier reads the expanded key from a contract, which a transaction of its own has to create (`ExperimentalSafeWebAuthnMlDsaVerifier.createDeployPublicKeyMetaTransaction`, about 5 million gas) before the first user operation signed with the key.
+- **`ExperimentalFalconSigner` is a port of the Python reference of ETHFALCON.** The reference verifies its signatures, and it verifies the reference's. It is not audited and **not constant time**: Falcon samples Gaussians in floating point, and the time that a signature takes says something of the key. It keeps the secret key in memory, and a seed gives a key of this signer only.
+- **The overrides of their contracts go with those of leanSPHINCS**, in `experimentalLeanSphincsOverrides` (`falconVerifier`, `webAuthnMlDsaSignerFactory`, ...).
+- **A Falcon signature carries the public key**, 2088 bytes in all: the contracts keep the hash of a key.
+- **The message that an ML-DSA authenticator signs is presumed**, not tested against one: `authenticatorData || SHA-256(clientDataJSON)`, with the empty context.
+
+`ExperimentalSafeFalconVerifier` and `ExperimentalSafeWebAuthnMlDsaVerifier` hold the helpers of each scheme (signer addresses, the transactions that create and configure signers, signature pairs, and `fromExperimentalSafeFalcon` / `fromExperimentalSafeWebAuthnMlDsa` for the other Safe account classes), as `ExperimentalSafeLeanSphincsVerifier` does for leanSPHINCS.
+
+## Experimental: simple accounts owned with leanSPHINCS and Falcon keys
+
+> **Experimental — not ready for production.** The account contracts ([leanSPHINCS](https://github.com/candidelabs/simple-leansphincs-account), [Falcon](https://github.com/candidelabs/simple-falcon-account)) are not audited, and are deployed only where somebody ran their deployment script.
+
+`ExperimentalSimpleLeanSphincsAccount` and `ExperimentalSimpleFalconAccount` are the `SimpleAccount` of the ERC-4337 reference, for the EntryPoint v0.9, with a post-quantum public key in place of its ECDSA owner. The key signs user operations and nothing else: there is no other way into the account, and no recovery.
+
+```ts
+import { ExperimentalLeanSphincsSigner, ExperimentalSimpleLeanSphincsAccount } from "abstractionkit";
+
+const key = ExperimentalLeanSphincsSigner.fromSeed(seed);
+
+// a new account, or an existing one
+const account = ExperimentalSimpleLeanSphincsAccount.initializeNewAccount(key.publicKey);
+const existing = new ExperimentalSimpleLeanSphincsAccount(address);
+
+const userOperation = await account.createUserOperation([{ to, value, data }], nodeRpc, bundlerRpc);
+userOperation.signature = account.signUserOperation(userOperation, key, chainId);
+await account.sendUserOperation(userOperation, bundlerRpc);
+
+// replace the key, before it has signed 340,000 messages
+await account.createUserOperation([account.createSetPublicKeyMetaTransaction(newKey.publicKey)], nodeRpc, bundlerRpc);
+```
+
+`ExperimentalSimpleFalconAccount` is used the same way, with an `ExperimentalFalconSigner` (or a Falcon signer of your own: `signUserOperation` for one that signs synchronously, `signUserOperationWithSigner` otherwise).
+
+- **A signature for a simple account is not one for a Safe**, and the reverse: each kind of contract tags what its key signs.
+- **A leanSPHINCS simple account costs less than a leanSPHINCS Safe**, about 150,000 gas an operation without its calldata; a Falcon one about 1.4 million.
