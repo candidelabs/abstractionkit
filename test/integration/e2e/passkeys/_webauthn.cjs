@@ -4,6 +4,11 @@
 // Emulates `navigator.credentials.create` and `navigator.credentials.get` in
 // Node so that integration tests can drive `fromSafeWebauthn` without a real
 // authenticator. Uses node:crypto for P-256 ECDSA signing.
+//
+// It also has the PRF extension, as an authenticator with the hmac-secret
+// extension of CTAP2 does: each credential has a secret of its own, and the
+// PRF of an input is HMAC-SHA-256, with that secret, of
+// SHA-256("WebAuthn PRF" || 0x00 || input).
 
 const crypto = require('node:crypto');
 const { keccak256, sha256, toHex, hexToBytes, toBytes, maxUint256 } = require('viem');
@@ -21,6 +26,8 @@ class Credential {
         this.user = user;
         const keyPair = crypto.generateKeyPairSync('ec', { namedCurve: 'prime256v1' });
         this.privateKey = keyPair.privateKey;
+        // the secret of the PRF extension: of the credential, and not derived from its key pair
+        this.prfSecret = crypto.randomBytes(32);
 
         const pubJwk = keyPair.publicKey.export({ format: 'jwk' });
         const x = Buffer.from(pubJwk.x, 'base64url');
@@ -42,6 +49,24 @@ class Credential {
         key.set(3, -7);
         return CBOR.encode(key);
     }
+
+    /** The PRF of an input, as the client and the authenticator compute it together. */
+    prf(input) {
+        const salt = crypto
+            .createHash('sha256')
+            .update(Buffer.concat([Buffer.from('WebAuthn PRF'), Buffer.from([0]), Buffer.from(new Uint8Array(input))]))
+            .digest();
+        return b2ab(crypto.createHmac('sha256', this.prfSecret).update(salt).digest());
+    }
+}
+
+/** The client extension results of a request: of the PRF extension, when the request has it. */
+function extensionResults(extensions, credential, creating) {
+    const prf = extensions?.prf;
+    if (prf == null) return {};
+    const first = prf.eval?.first;
+    if (creating) return { prf: { enabled: true } };
+    return first == null ? { prf: {} } : { prf: { results: { first: credential.prf(first) } } };
 }
 
 function buildAuthenticatorData(rpId, flags, signCount, attestedCredentialData) {
@@ -101,15 +126,19 @@ class WebAuthnCredentials {
                 attestationObject: b2ab(CBOR.encode(attestationObject)),
             },
             type: 'public-key',
+            getClientExtensionResults: () => extensionResults(publicKey.extensions, credential, true),
         };
     }
 
     get({ publicKey }) {
-        const credential = publicKey.allowCredentials
-            .flatMap(({ id }) =>
-                this.credentials.filter((c) => c.rp === publicKey.rpId && c.id === toHex(id)),
-            )
-            .at(0);
+        // without allowCredentials, a passkey that the authenticator has for the relying party
+        const credential = (
+            publicKey.allowCredentials == null
+                ? this.credentials.filter((c) => c.rp === publicKey.rpId)
+                : publicKey.allowCredentials.flatMap(({ id }) =>
+                      this.credentials.filter((c) => c.rp === publicKey.rpId && c.id === toHex(new Uint8Array(id))),
+                  )
+        ).at(0);
         if (credential === undefined) throw new Error('credential not found');
 
         const clientData = {
@@ -135,6 +164,7 @@ class WebAuthnCredentials {
                 userHandle: credential.user,
             },
             type: 'public-key',
+            getClientExtensionResults: () => extensionResults(publicKey.extensions, credential, false),
         };
     }
 }

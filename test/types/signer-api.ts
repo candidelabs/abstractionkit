@@ -1,9 +1,14 @@
 import type { HDAccount, LocalAccount, PrivateKeyAccount } from "viem";
 import {
+	experimentalCreatePasskeyPrfExtension,
+	experimentalDeriveSeedFromPasskeyPrf,
 	type ExperimentalFalconKeySigner,
-	ExperimentalLeanSphincsSigner,
-	type ExperimentalPostQuantumPublicKey,
 	ExperimentalFalconSigner,
+	experimentalGetPasskeyPrfOutput,
+	ExperimentalLeanSphincsSigner,
+	type ExperimentalPasskeyPrfExtension,
+	type ExperimentalPostQuantumPublicKey,
+	experimentalRequestPasskeyPrfOutput,
 	ExperimentalSafeFalconVerifier,
 	ExperimentalSafeLeanSphincsAccount,
 	ExperimentalSafeLeanSphincsVerifier,
@@ -332,3 +337,24 @@ void [sdkFalconSigner, sdkFalconSignature];
 const expandedMlDsaKey: ExperimentalPostQuantumPublicKey =
 	ExperimentalSafeWebAuthnMlDsaVerifier.expandPublicKey(new Uint8Array(1312));
 void expandedMlDsaKey;
+
+// A passkey as the source of a key: the PRF extension, its output, and the signers of it.
+const prfExtension: ExperimentalPasskeyPrfExtension = experimentalCreatePasskeyPrfExtension();
+void prfExtension;
+const prfOutput: Uint8Array = experimentalGetPasskeyPrfOutput({
+	getClientExtensionResults: () => ({}),
+});
+const requestedPrfOutput: Promise<Uint8Array> = experimentalRequestPasskeyPrfOutput({
+	rpId: "example.com",
+	credentialId: new Uint8Array(20),
+	credentials: { get: async () => null },
+});
+void requestedPrfOutput;
+const prfSeed: string = experimentalDeriveSeedFromPasskeyPrf(prfOutput, "leanSPHINCS", { index: 1 });
+void prfSeed;
+const prfLeanSphincsKey: ExperimentalLeanSphincsSigner =
+	ExperimentalLeanSphincsSigner.fromPasskeyPrf(prfOutput);
+const prfFalconKey: ExperimentalFalconSigner = ExperimentalFalconSigner.fromPasskeyPrf(prfOutput, {
+	index: 2,
+});
+void [prfLeanSphincsKey, prfFalconKey];
