@@ -1,6 +1,10 @@
 import { keccak_256, shake256 } from "@noble/hashes/sha3";
 import { getBytes, hexlify } from "src/ethereUtils";
 import {
+	type ExperimentalPasskeyPrfSeedOptions,
+	experimentalDeriveSeedFromPasskeyPrf,
+} from "../passkeyPrf";
+import {
 	EXPERIMENTAL_FALCON_PUBLIC_KEY_LENGTH,
 	EXPERIMENTAL_FALCON_RAW_SIGNATURE_LENGTH,
 	type ExperimentalFalconKeySigner,
@@ -756,6 +760,23 @@ export class ExperimentalFalconSigner implements ExperimentalFalconKeySigner {
 		}
 		return new ExperimentalFalconSigner(
 			ntruGenerate(stream(utf8("abstractionkit/ExperimentalFalconSigner/key/v1"), bytes)),
+		);
+	}
+
+	/**
+	 * Make the signer of the key that a passkey gives through the PRF
+	 * extension of WebAuthn: the key of the seed derived from the PRF output
+	 * (`experimentalDeriveSeedFromPasskeyPrf`).
+	 * @param prfOutput - the 32 bytes of the PRF output
+	 * @param options - the index of the key: another index is another key of the same passkey
+	 * @returns the signer
+	 */
+	public static fromPasskeyPrf(
+		prfOutput: string | Uint8Array,
+		options: ExperimentalPasskeyPrfSeedOptions = {},
+	): ExperimentalFalconSigner {
+		return ExperimentalFalconSigner.fromSeed(
+			experimentalDeriveSeedFromPasskeyPrf(prfOutput, "falcon", options),
 		);
 	}
 

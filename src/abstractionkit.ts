@@ -302,3 +302,20 @@ export { ExperimentalSimplePostQuantumAccount } from "./experimental/simple/Expe
 export type { ExperimentalSimpleLeanSphincsKeySigner } from "./experimental/simple/ExperimentalSimpleLeanSphincsAccount";
 export { ExperimentalSimpleLeanSphincsAccount } from "./experimental/simple/ExperimentalSimpleLeanSphincsAccount";
 export { ExperimentalSimpleFalconAccount } from "./experimental/simple/ExperimentalSimpleFalconAccount";
+
+// Experimental: a passkey as the source of a post-quantum key, through the PRF extension of WebAuthn.
+export type {
+	ExperimentalPasskeyCredentialsContainer,
+	ExperimentalPasskeyPrfCredential,
+	ExperimentalPasskeyPrfExtension,
+	ExperimentalPasskeyPrfScheme,
+	ExperimentalPasskeyPrfSeedOptions,
+	ExperimentalRequestPasskeyPrfOutputParams,
+} from "./experimental/passkeyPrf";
+export {
+	EXPERIMENTAL_PASSKEY_PRF_DEFAULT_INPUT,
+	experimentalCreatePasskeyPrfExtension,
+	experimentalDeriveSeedFromPasskeyPrf,
+	experimentalGetPasskeyPrfOutput,
+	experimentalRequestPasskeyPrfOutput,
+} from "./experimental/passkeyPrf";

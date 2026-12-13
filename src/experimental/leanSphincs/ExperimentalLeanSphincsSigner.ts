@@ -1,5 +1,9 @@
 import { keccak_256, shake256 } from "@noble/hashes/sha3";
 import { getBytes, hexlify } from "src/ethereUtils";
+import {
+	type ExperimentalPasskeyPrfSeedOptions,
+	experimentalDeriveSeedFromPasskeyPrf,
+} from "../passkeyPrf";
 
 // ---------------------------------------------------------------------------
 // leanSPHINCS, after its reference signer (evm/sphincs.py of
@@ -473,6 +477,25 @@ export class ExperimentalLeanSphincsSigner {
 			throw new RangeError("ExperimentalLeanSphincsSigner: the seed must be 32 bytes");
 		}
 		return new ExperimentalLeanSphincsSigner(keygen(S, STANDARD));
+	}
+
+	/**
+	 * Makes the key that a passkey gives through the PRF extension of
+	 * WebAuthn: the key of the seed derived from the PRF output
+	 * (`experimentalDeriveSeedFromPasskeyPrf`). The same passkey, asked with
+	 * the same PRF input, gives the same key, on any device that has it.
+	 * @param prfOutput - the 32 bytes of the PRF output
+	 * (`experimentalGetPasskeyPrfOutput`, `experimentalRequestPasskeyPrfOutput`)
+	 * @param options - the index of the key: another index is another key of the same passkey
+	 * @returns the signer of the key
+	 */
+	static fromPasskeyPrf(
+		prfOutput: string | Uint8Array,
+		options: ExperimentalPasskeyPrfSeedOptions = {},
+	): ExperimentalLeanSphincsSigner {
+		return ExperimentalLeanSphincsSigner.fromSeed(
+			experimentalDeriveSeedFromPasskeyPrf(prfOutput, "leanSPHINCS", options),
+		);
 	}
 
 	/**
