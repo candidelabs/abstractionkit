@@ -5,13 +5,14 @@
 // deployment scripts do, they land at the default addresses of the SDK.
 const {
     ExperimentalSafeFalconVerifier: Falcon,
+    ExperimentalSafeLeanSphincsVerifier: LeanSphincs,
     ExperimentalSafeWebAuthnMlDsaVerifier: MlDsa,
     ExperimentalSimpleFalconAccount: SimpleFalcon,
     ExperimentalSimpleLeanSphincsAccount: SimpleLeanSphincs,
     sendJsonRpcRequest,
 } = require('../../../../dist/index.cjs');
 const { ensureLeanSphincsContracts } = require('../experimental-leansphincs/_contracts.cjs');
-const { creationCode } = require('./_contracts.json');
+const { creationCode, simpleAccountVerifiers } = require('./_contracts.json');
 
 const DETERMINISTIC_DEPLOYMENT_PROXY = '0x4e59b44847b379578588920cA78FbF26c0B4956C';
 const ZERO_SALT = '00'.repeat(32);
@@ -43,6 +44,8 @@ async function deploy(node) {
     const contracts = [
         [SimpleLeanSphincs.DEFAULT_FACTORY_ADDRESS, creationCode.LeanSphincsSimpleAccountFactory],
         [Falcon.DEFAULT_FALCON_VERIFIER, creationCode.FalconVerifier],
+        // the verifier that the Falcon simple accounts call: another build of the same contract
+        [simpleAccountVerifiers.falcon, creationCode.FalconSimpleAccountVerifier],
         [SimpleFalcon.DEFAULT_FACTORY_ADDRESS, creationCode.FalconSimpleAccountFactory],
         [Falcon.DEFAULT_FALCON_SIGNER_FACTORY, creationCode.SafeFalconSignerFactory],
         [Falcon.DEFAULT_FALCON_SHARED_SIGNER, creationCode.SafeFalconSharedSigner],
@@ -57,6 +60,14 @@ async function deploy(node) {
         if (await hasCode(node, address)) continue;
         await sendFromDeployer(node, DETERMINISTIC_DEPLOYMENT_PROXY, `0x${ZERO_SALT}${code.slice(2)}`);
         await waitForCode(node, address);
+    }
+    // The verifier that the leanSPHINCS simple accounts call is another build of the leanSPHINCS verifier, whose
+    // creation code is not here: the code of the one that is deployed is put at its address.
+    if (!(await hasCode(node, simpleAccountVerifiers.leanSphincs))) {
+        await sendJsonRpcRequest(node, 'anvil_setCode', [
+            simpleAccountVerifiers.leanSphincs,
+            await sendJsonRpcRequest(node, 'eth_getCode', [LeanSphincs.DEFAULT_LEAN_SPHINCS_CONTRACT_VERIFIER, 'latest']),
+        ]);
     }
     // what the factories create
     for (const address of [

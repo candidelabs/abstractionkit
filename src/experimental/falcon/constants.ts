@@ -2,17 +2,18 @@
 //
 // EXPERIMENTAL: these are the addresses that the contracts get from the
 // deterministic deployment proxy (CREATE2, zero salt) for the build of the
-// first commit of that repository. They are the same on every chain, but the
+// first commit of that repository, where they are on Ethereum Sepolia. They are the same on every chain, but the
 // contracts are NOT audited, and are deployed only where somebody ran their
 // deployment script: check that there is code at these addresses on the chain
 // you use, or pass your own.
 
 /**
  * ETHFALCON verifier contract (ZKNOX's `ZKNOX_ethfalcon`, unchanged), as built by
- * https://github.com/candidelabs/simple-falcon-account: the one verifier that the
- * Falcon simple accounts and the Safe Falcon signers of this SDK name by default.
+ * https://github.com/candidelabs/safe-falcon-signer: the verifier that the Safe
+ * Falcon signers of this SDK name by default. (A Falcon simple account calls the
+ * verifier that its factory was deployed with.)
  */
-export const EXPERIMENTAL_FALCON_VERIFIER = "0xcD48A7863d185D260f30451C31daDd512011f129";
+export const EXPERIMENTAL_FALCON_VERIFIER = "0x6590Eadfe93938b0014957eE983A8e843732C949";
 /** Safe Falcon signer factory, which creates a signer proxy per public key. */
 export const EXPERIMENTAL_FALCON_SIGNER_FACTORY = "0xa15395c57fB2f14F3c7ad74c63c2414d115DF2B3";
 /** Safe Falcon signer singleton, the implementation behind the signer proxies. */
