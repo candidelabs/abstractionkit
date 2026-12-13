@@ -258,3 +258,20 @@ export {
 	ExperimentalSafeLeanSphincsVerifier,
 	fromExperimentalSafeLeanSphincs,
 } from "./experimental/leanSphincs/ExperimentalSafeLeanSphincsVerifier";
+
+// Experimental: Falcon and WebAuthn ML-DSA (post-quantum) owners of Safe accounts, and
+// simple accounts owned with leanSPHINCS and Falcon keys. Not ready for production.
+export type {
+	ExperimentalFalconKeySigner,
+	ExperimentalFalconPublicKey,
+} from "./experimental/falcon/types";
+export type {
+	ExperimentalFalconSafeInitializerParams,
+	ExperimentalFalconVerifierOverrides,
+	FromExperimentalSafeFalconParams,
+} from "./experimental/falcon/ExperimentalSafeFalconVerifier";
+export {
+	ExperimentalSafeFalconVerifier,
+	fromExperimentalSafeFalcon,
+} from "./experimental/falcon/ExperimentalSafeFalconVerifier";
+export type { ExperimentalSharedSignerSafeInitializerParams } from "./experimental/safeSignerContracts";
