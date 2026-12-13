@@ -31,7 +31,7 @@ async function waitForCode(node, address) {
 async function sendFromDeployer(node, to, data) {
     await sendJsonRpcRequest(node, 'anvil_setBalance', [DEPLOYER, '0x8AC7230489E80000']);
     await sendJsonRpcRequest(node, 'anvil_impersonateAccount', [DEPLOYER]);
-    await sendJsonRpcRequest(node, 'eth_sendTransaction', [{ from: DEPLOYER, to, data, gas: '0x989680' }]);
+    return sendJsonRpcRequest(node, 'eth_sendTransaction', [{ from: DEPLOYER, to, data, gas: '0x989680' }]);
 }
 
 // One deployment per node at a time: tests of a chain run concurrently.
@@ -79,13 +79,14 @@ function ensurePostQuantumContracts(node) {
  * Creates the public key contract of an expanded ML-DSA public key: a transaction of its own, as it has to be
  * before the first user operation signed with the key.
  */
-async function ensureMlDsaPublicKeyContract(node, publicKey) {
+async function ensureMlDsaPublicKeyContract(node, publicKey, options = {}) {
     const address = MlDsa.createPublicKeyAddress(publicKey);
     if (await hasCode(node, address)) return address;
     const transaction = MlDsa.createDeployPublicKeyMetaTransaction(publicKey);
-    await sendFromDeployer(node, transaction.to, transaction.data);
+    const hash = await sendFromDeployer(node, transaction.to, transaction.data);
     await waitForCode(node, address);
-    return address;
+    // the hash of the transaction, for what measures it
+    return options.returnTransactionHash === true ? hash : address;
 }
 
 module.exports = { ensurePostQuantumContracts, ensureMlDsaPublicKeyContract };
