@@ -358,7 +358,7 @@ describe('ExperimentalSafeLeanSphincsAccount', () => {
         });
 
         test('takes one leanSPHINCS owner, first, and no WebAuthn owner with it', () => {
-            expect(() => Account.initializeNewAccount([publicKey, otherKey])).toThrow(/Only one leanSPHINCS signer/);
+            expect(() => Account.initializeNewAccount([publicKey, otherKey])).toThrow(/Only one post-quantum signer/);
             expect(() => Account.initializeNewAccount([ecdsaOwner, publicKey])).toThrow(/has to be the first owner/);
             expect(() => Account.initializeNewAccount([publicKey, webAuthnOwner])).toThrow(/WebAuthn owner/);
             expect(() => Account.initializeNewAccount([publicKey], { threshold: 2 })).toThrow(RangeError);

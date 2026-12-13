@@ -288,3 +288,9 @@ export {
 	fromExperimentalSafeWebAuthnMlDsa,
 } from "./experimental/webAuthnMlDsa/ExperimentalSafeWebAuthnMlDsaVerifier";
 export { ExperimentalFalconSigner } from "./experimental/falcon/ExperimentalFalconSigner";
+export type {
+	ExperimentalPostQuantumKeySigner,
+	ExperimentalPostQuantumPublicKey,
+	ExperimentalPostQuantumSafeInitializerParams,
+	ExperimentalPostQuantumVerifierOverrides,
+} from "./experimental/postQuantum";

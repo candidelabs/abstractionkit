@@ -25,19 +25,21 @@ import type {
 	WebAuthnSignatureOverrides,
 } from "../../account/Safe/types";
 import { fetchAccountNonce } from "../../utils";
-import type { ExperimentalLeanSphincsPublicKey } from "./ExperimentalLeanSphincsSigner";
 import {
-	type ExperimentalLeanSphincsKeySigner,
-	type ExperimentalLeanSphincsVerifierOverrides,
-	ExperimentalSafeLeanSphincsVerifier,
-	fromExperimentalSafeLeanSphincs,
-} from "./ExperimentalSafeLeanSphincsVerifier";
+	type ExperimentalPostQuantumKeySigner,
+	type ExperimentalPostQuantumPublicKey,
+	ExperimentalPostQuantumSigners,
+	type ExperimentalPostQuantumVerifierOverrides,
+	isExperimentalPostQuantumKeySigner,
+	isExperimentalPostQuantumPublicKey,
+} from "../postQuantum";
+import { ExperimentalSafeLeanSphincsVerifier } from "./ExperimentalSafeLeanSphincsVerifier";
 
 /**
  * A signer of an {@link ExperimentalSafeLeanSphincsAccount}: an ECDSA
  * address, a WebAuthn public key, or a leanSPHINCS public key.
  */
-export type ExperimentalLeanSphincsSafeSigner = Signer | ExperimentalLeanSphincsPublicKey;
+export type ExperimentalLeanSphincsSafeSigner = Signer | ExperimentalPostQuantumPublicKey;
 
 /**
  * A pair of a signer of an {@link ExperimentalSafeLeanSphincsAccount} and
@@ -56,7 +58,7 @@ export interface ExperimentalLeanSphincsSignerSignaturePair {
 /** Where the overrides of the Safe leanSPHINCS signer contracts go, in the options of a call. */
 export interface ExperimentalLeanSphincsOverridesOption {
 	/** Overrides of the Safe leanSPHINCS signer contracts, for this call. */
-	experimentalLeanSphincsOverrides?: ExperimentalLeanSphincsVerifierOverrides;
+	experimentalLeanSphincsOverrides?: ExperimentalPostQuantumVerifierOverrides;
 }
 
 /** Overrides for `initializeNewAccount` of an {@link ExperimentalSafeLeanSphincsAccount}. */
@@ -83,7 +85,7 @@ export type ExperimentalLeanSphincsSignatureOptions = SafeSignatureOptions &
  * a leanSPHINCS signer (an `ExperimentalLeanSphincsSigner`, or anything with
  * its `publicKey` and `signHash`), or the private key of an ECDSA owner.
  */
-export type ExperimentalLeanSphincsOperationSigner = ExperimentalLeanSphincsKeySigner | string;
+export type ExperimentalLeanSphincsOperationSigner = ExperimentalPostQuantumKeySigner | string;
 
 /** Options for the signing methods of an {@link ExperimentalSafeLeanSphincsAccount}. */
 export type ExperimentalLeanSphincsSigningOptions = SafeSignatureOptions &
@@ -102,24 +104,6 @@ export type ExperimentalLeanSphincsSigningOptions = SafeSignatureOptions &
  */
 export type ExperimentalLeanSphincsUserOperationToSign = UserOperationToSignWithOverrides &
 	ExperimentalLeanSphincsOverridesOption;
-
-function isLeanSphincsPublicKey(signer: unknown): signer is ExperimentalLeanSphincsPublicKey {
-	return (
-		typeof signer === "object" &&
-		signer !== null &&
-		typeof (signer as ExperimentalLeanSphincsPublicKey).publicSeed === "string" &&
-		typeof (signer as ExperimentalLeanSphincsPublicKey).root === "string"
-	);
-}
-
-function isLeanSphincsKeySigner(signer: unknown): signer is ExperimentalLeanSphincsKeySigner {
-	return (
-		typeof signer === "object" &&
-		signer !== null &&
-		isLeanSphincsPublicKey((signer as ExperimentalLeanSphincsKeySigner).publicKey) &&
-		typeof (signer as ExperimentalLeanSphincsKeySigner).signHash === "function"
-	);
-}
 
 function isEmptyFactory(factory: string | null | undefined): boolean {
 	return factory == null || factory === "" || factory === "0x";
@@ -149,6 +133,30 @@ function isEmptyFactory(factory: string | null | undefined): boolean {
  * Everything else is the Safe account it extends, and a Safe owned with a
  * leanSPHINCS key is an ordinary Safe on chain: this class is how the SDK
  * handles its keys, not another kind of account.
+ *
+ * **Falcon and WebAuthn ML-DSA keys.** Wherever this class takes a
+ * leanSPHINCS public key or signer, it also takes a Falcon-512 public key
+ * (`{ falconPublicKey }`, through the Safe Falcon signer contracts, see
+ * `ExperimentalSafeFalconVerifier`) and the public key of a WebAuthn
+ * credential of the ML-DSA-44 algorithm (`{ expandedPublicKey }`, through
+ * the Safe WebAuthn ML-DSA signer contracts, see
+ * `ExperimentalSafeWebAuthnMlDsaVerifier`), each handled as a leanSPHINCS
+ * key is: the shared signer of its scheme in the first operation, its
+ * signer proxy afterwards. What differs:
+ * - a Falcon signer is an `ExperimentalFalconSigner`; the signer of a
+ *   WebAuthn credential is an object that asks its authenticator
+ *   (`ExperimentalWebAuthnMlDsaKeySigner`), which the SDK does not stand in for;
+ * - their verification is not part of a gas estimation, whose dummy
+ *   signatures stop before the verifier: a fixed allowance is added to the
+ *   estimated `verificationGasLimit` for each (1.5 million gas for Falcon,
+ *   9.4 million for ML-DSA), when the account knows that such a key signs:
+ *   an account made with `initializeNewAccount` knows its key, an account
+ *   attached by its address is told with `expectedSigners`;
+ * - the public key contract of an ML-DSA key has to exist before the first
+ *   user operation signed with it
+ *   (`ExperimentalSafeWebAuthnMlDsaVerifier.createDeployPublicKeyMetaTransaction`);
+ * - the overrides of their signer contracts go with those of leanSPHINCS,
+ *   in `experimentalLeanSphincsOverrides`.
  *
  * What makes this unfit for production:
  * - leanSPHINCS (https://github.com/ethereum/lean-sphincs) is under audit
@@ -189,9 +197,9 @@ export class ExperimentalSafeLeanSphincsAccount extends SafeMultiChainSigAccount
 	 * was: its first user operation replaces the shared signer by the signer
 	 * proxy of this key.
 	 */
-	protected leanSphincsInitPublicKey: ExperimentalLeanSphincsPublicKey | null = null;
+	protected leanSphincsInitPublicKey: ExperimentalPostQuantumPublicKey | null = null;
 	/** The overrides of the signer contracts that the methods of this instance default to. */
-	protected leanSphincsOverrides: ExperimentalLeanSphincsVerifierOverrides;
+	protected leanSphincsOverrides: ExperimentalPostQuantumVerifierOverrides;
 	/**
 	 * The dummy signer/signature pair that the gas of a user operation is
 	 * estimated with by default: one leanSPHINCS signature, as the Safe
@@ -228,7 +236,7 @@ export class ExperimentalSafeLeanSphincsAccount extends SafeMultiChainSigAccount
 			onChainIdentifierParams?: OnChainIdentifierParamsType;
 			onChainIdentifier?: string;
 			safeAccountSingleton?: SafeAccountSingleton;
-			experimentalLeanSphincsOverrides?: ExperimentalLeanSphincsVerifierOverrides;
+			experimentalLeanSphincsOverrides?: ExperimentalPostQuantumVerifierOverrides;
 		} = {},
 	) {
 		super(accountAddress, overrides);
@@ -245,17 +253,16 @@ export class ExperimentalSafeLeanSphincsAccount extends SafeMultiChainSigAccount
 	 * the signer proxy of the key otherwise.
 	 */
 	private static leanSphincsOwnerAddress(
-		publicKey: ExperimentalLeanSphincsPublicKey,
+		publicKey: ExperimentalPostQuantumPublicKey,
 		isInit: boolean | undefined,
-		overrides: ExperimentalLeanSphincsVerifierOverrides = {},
+		overrides: ExperimentalPostQuantumVerifierOverrides = {},
 	): string {
 		if (isInit == null) {
-			throw new RangeError("Must define isInit parameter when using leanSPHINCS");
+			throw new RangeError("Must define isInit parameter when using a post-quantum key");
 		}
 		return isInit
-			? (overrides.leanSphincsSharedSigner ??
-					ExperimentalSafeLeanSphincsVerifier.DEFAULT_LEAN_SPHINCS_SHARED_SIGNER)
-			: ExperimentalSafeLeanSphincsVerifier.createSignerAddress(publicKey, overrides);
+			? ExperimentalPostQuantumSigners.sharedSigner(publicKey, overrides)
+			: ExperimentalPostQuantumSigners.createSignerAddress(publicKey, overrides);
 	}
 
 	/**
@@ -266,10 +273,10 @@ export class ExperimentalSafeLeanSphincsAccount extends SafeMultiChainSigAccount
 	private static toSafeSignerSignaturePairs(
 		signerSignaturePairs: ExperimentalLeanSphincsSignerSignaturePair[],
 		isInit: boolean | undefined,
-		overrides: ExperimentalLeanSphincsVerifierOverrides = {},
+		overrides: ExperimentalPostQuantumVerifierOverrides = {},
 	): SignerSignaturePair[] {
 		return signerSignaturePairs.map((pair) => {
-			if (!isLeanSphincsPublicKey(pair.signer)) {
+			if (!isExperimentalPostQuantumPublicKey(pair.signer)) {
 				return pair as SignerSignaturePair;
 			}
 			const owner = ExperimentalSafeLeanSphincsAccount.leanSphincsOwnerAddress(
@@ -277,13 +284,17 @@ export class ExperimentalSafeLeanSphincsAccount extends SafeMultiChainSigAccount
 				isInit,
 				overrides,
 			);
-			return ExperimentalSafeLeanSphincsVerifier.createSignerSignaturePair(owner, pair.signature);
+			return ExperimentalPostQuantumSigners.createSignerSignaturePair(
+				pair.signer,
+				owner,
+				pair.signature,
+			);
 		});
 	}
 
 	private resolveLeanSphincsOverrides(
-		overrides?: ExperimentalLeanSphincsVerifierOverrides,
-	): ExperimentalLeanSphincsVerifierOverrides {
+		overrides?: ExperimentalPostQuantumVerifierOverrides,
+	): ExperimentalPostQuantumVerifierOverrides {
 		return { ...this.leanSphincsOverrides, ...overrides };
 	}
 
@@ -298,21 +309,25 @@ export class ExperimentalSafeLeanSphincsAccount extends SafeMultiChainSigAccount
 	 */
 	private static splitInitOwners(
 		owners: ExperimentalLeanSphincsSafeSigner[],
-	): [ExperimentalLeanSphincsPublicKey | null, string[]] {
-		const leanSphincsOwners = owners.filter(isLeanSphincsPublicKey);
+	): [ExperimentalPostQuantumPublicKey | null, string[]] {
+		const leanSphincsOwners = owners.filter(isExperimentalPostQuantumPublicKey);
 		if (leanSphincsOwners.length === 0) {
 			return [null, []];
 		}
 		if (leanSphincsOwners.length > 1) {
-			throw new RangeError("Only one leanSPHINCS signer is allowed during initialization");
+			throw new RangeError(
+				"Only one post-quantum signer (leanSPHINCS, Falcon or WebAuthn ML-DSA) is allowed during initialization",
+			);
 		}
-		if (!isLeanSphincsPublicKey(owners[0])) {
-			throw new RangeError("leanSPHINCS owner has to be the first owner for an init transaction.");
+		if (!isExperimentalPostQuantumPublicKey(owners[0])) {
+			throw new RangeError(
+				"A post-quantum owner has to be the first owner for an init transaction.",
+			);
 		}
 		const additionalOwners = owners.slice(1);
 		if (!additionalOwners.every((owner): owner is string => typeof owner === "string")) {
 			throw new RangeError(
-				"A WebAuthn owner can't be set with a leanSPHINCS owner during initialization: " +
+				"A WebAuthn owner can't be set with a post-quantum owner during initialization: " +
 					"add it afterwards",
 			);
 		}
@@ -320,11 +335,11 @@ export class ExperimentalSafeLeanSphincsAccount extends SafeMultiChainSigAccount
 	}
 
 	private static createLeanSphincsInitializerCallData(
-		publicKey: ExperimentalLeanSphincsPublicKey,
+		publicKey: ExperimentalPostQuantumPublicKey,
 		additionalOwners: string[],
 		overrides: ExperimentalLeanSphincsInitCodeOverrides,
 	): string {
-		return ExperimentalSafeLeanSphincsVerifier.createSafeInitializerCallData(publicKey, {
+		return ExperimentalPostQuantumSigners.createSafeInitializerCallData(publicKey, {
 			...overrides.experimentalLeanSphincsOverrides,
 			additionalOwners,
 			threshold: overrides.threshold,
@@ -339,7 +354,7 @@ export class ExperimentalSafeLeanSphincsAccount extends SafeMultiChainSigAccount
 	}
 
 	private static createLeanSphincsAccountAddressAndFactoryAddressAndData(
-		publicKey: ExperimentalLeanSphincsPublicKey,
+		publicKey: ExperimentalPostQuantumPublicKey,
 		additionalOwners: string[],
 		overrides: ExperimentalLeanSphincsInitCodeOverrides,
 	): [string, string, string] {
@@ -478,6 +493,57 @@ export class ExperimentalSafeLeanSphincsAccount extends SafeMultiChainSigAccount
 	// ------------------------------------------------------------------
 
 	/**
+	 * The dummy signer/signature pairs that the gas of a user operation is
+	 * estimated with by default, and what to add to the estimated
+	 * `verificationGasLimit` for them: one signature of the scheme of the
+	 * key that this account was initialized with, of leanSPHINCS otherwise.
+	 * Their signer is no owner of any Safe.
+	 */
+	private defaultDummySignerSignaturePairs(): [
+		ExperimentalLeanSphincsSignerSignaturePair[],
+		bigint,
+	] {
+		const cls = this.constructor as typeof ExperimentalSafeLeanSphincsAccount;
+		const publicKey = this.leanSphincsInitPublicKey;
+		if (
+			publicKey == null ||
+			ExperimentalPostQuantumSigners.schemeName(publicKey) === "leanSPHINCS"
+		) {
+			return [
+				[{ ...cls.DUMMY_SIGNER_SIGNATURE_PAIR }],
+				cls.DUMMY_SIGNATURE_VERIFICATION_GAS_ALLOWANCE,
+			];
+		}
+		return [
+			[
+				ExperimentalPostQuantumSigners.createDummySignerSignaturePair(
+					publicKey,
+					cls.DUMMY_SIGNER_SIGNATURE_PAIR.signer as string,
+				),
+			],
+			ExperimentalPostQuantumSigners.verificationGasAllowance(publicKey, false),
+		];
+	}
+
+	/**
+	 * What to add to a `verificationGasLimit` that was estimated with the
+	 * dummy signatures of expected signers: the verification of the
+	 * signatures of Falcon and WebAuthn ML-DSA keys, whose dummy signatures
+	 * stop before their verifier is called.
+	 */
+	private static expectedSignersVerificationGasAllowance(
+		expectedSigners: ExperimentalLeanSphincsSafeSigner[] | undefined,
+	): bigint {
+		return (expectedSigners ?? [])
+			.filter(isExperimentalPostQuantumPublicKey)
+			.reduce(
+				(sum, publicKey) =>
+					sum + ExperimentalPostQuantumSigners.verificationGasAllowance(publicKey, true),
+				0n,
+			);
+	}
+
+	/**
 	 * Whether a user operation of this account, at `nonce`, is its first:
 	 * the one that deploys the Safe. Follows `SafeAccount`.
 	 */
@@ -538,28 +604,30 @@ export class ExperimentalSafeLeanSphincsAccount extends SafeMultiChainSigAccount
 		let expectedSigners = expectedSignersOverride;
 		let dummySignerSignaturePairs = dummySignerSignaturePairsOverride;
 		const cls = this.constructor as typeof ExperimentalSafeLeanSphincsAccount;
-		// The default of this account: one leanSPHINCS signature.
+		// The default of this account: one signature of the scheme of its key.
 		const usesDefaultDummy = expectedSigners == null && dummySignerSignaturePairs == null;
+		let allowance = cls.expectedSignersVerificationGasAllowance(expectedSigners);
 		if (usesDefaultDummy) {
-			dummySignerSignaturePairs = [{ ...cls.DUMMY_SIGNER_SIGNATURE_PAIR }];
+			[dummySignerSignaturePairs, allowance] = this.defaultDummySignerSignaturePairs();
 		}
-		// Its verification is not part of the estimation: make room for it,
+		// The verification that the estimation leaves out: make room for it,
 		// in a verificationGasLimit that was estimated.
 		const withAllowance = (userOperation: UserOperationV9): UserOperationV9 =>
-			usesDefaultDummy &&
+			allowance > 0n &&
 			baseOverrides.verificationGasLimit == null &&
 			baseOverrides.skipGasEstimation !== true
 				? {
 						...userOperation,
-						verificationGasLimit:
-							userOperation.verificationGasLimit + cls.DUMMY_SIGNATURE_VERIFICATION_GAS_ALLOWANCE,
+						verificationGasLimit: userOperation.verificationGasLimit + allowance,
 					}
 				: userOperation;
 
 		const usesLeanSphincs =
 			this.leanSphincsInitPublicKey != null ||
-			(expectedSigners ?? []).some(isLeanSphincsPublicKey) ||
-			(dummySignerSignaturePairs ?? []).some((pair) => isLeanSphincsPublicKey(pair.signer));
+			(expectedSigners ?? []).some(isExperimentalPostQuantumPublicKey) ||
+			(dummySignerSignaturePairs ?? []).some((pair) =>
+				isExperimentalPostQuantumPublicKey(pair.signer),
+			);
 		if (!usesLeanSphincs) {
 			return withAllowance(
 				await super.createUserOperation(transactions, providerRpc, bundlerRpc, {
@@ -585,7 +653,7 @@ export class ExperimentalSafeLeanSphincsAccount extends SafeMultiChainSigAccount
 
 		if (isInit && this.leanSphincsInitPublicKey != null) {
 			transactions = [
-				...ExperimentalSafeLeanSphincsVerifier.createReplaceSharedSignerMetaTransactions(
+				...ExperimentalPostQuantumSigners.createReplaceSharedSignerMetaTransactions(
 					this.accountAddress,
 					this.leanSphincsInitPublicKey,
 					leanSphincsOverrides,
@@ -655,7 +723,7 @@ export class ExperimentalSafeLeanSphincsAccount extends SafeMultiChainSigAccount
 			webAuthnSignerProxyCreationCode?: string;
 			eip7212WebAuthnPrecompileVerifier?: string;
 			eip7212WebAuthnContractVerifier?: string;
-			experimentalLeanSphincsOverrides?: ExperimentalLeanSphincsVerifierOverrides;
+			experimentalLeanSphincsOverrides?: ExperimentalPostQuantumVerifierOverrides;
 		} = {},
 	): Promise<[bigint, bigint, bigint]> {
 		const { experimentalLeanSphincsOverrides, ...baseOverrides } = overrides;
@@ -668,13 +736,14 @@ export class ExperimentalSafeLeanSphincsAccount extends SafeMultiChainSigAccount
 			expectedSigners == null &&
 			dummySignerSignaturePairs == null &&
 			userOperation.signature.length < 3;
+		let allowance = cls.expectedSignersVerificationGasAllowance(expectedSigners);
 		if (usesDefaultDummy) {
-			dummySignerSignaturePairs = [{ ...cls.DUMMY_SIGNER_SIGNATURE_PAIR }];
+			[dummySignerSignaturePairs, allowance] = this.defaultDummySignerSignaturePairs();
 		}
 		if (
 			expectedSigners != null &&
 			dummySignerSignaturePairs == null &&
-			expectedSigners.some(isLeanSphincsPublicKey)
+			expectedSigners.some(isExperimentalPostQuantumPublicKey)
 		) {
 			dummySignerSignaturePairs = cls.createDummySignerSignaturePairForExpectedSigners(
 				expectedSigners,
@@ -695,13 +764,7 @@ export class ExperimentalSafeLeanSphincsAccount extends SafeMultiChainSigAccount
 								leanSphincsOverrides,
 							),
 			});
-		return [
-			preVerificationGas,
-			usesDefaultDummy
-				? verificationGasLimit + cls.DUMMY_SIGNATURE_VERIFICATION_GAS_ALLOWANCE
-				: verificationGasLimit,
-			callGasLimit,
-		];
+		return [preVerificationGas, verificationGasLimit + allowance, callGasLimit];
 	}
 
 	// ------------------------------------------------------------------
@@ -720,7 +783,7 @@ export class ExperimentalSafeLeanSphincsAccount extends SafeMultiChainSigAccount
 		signer: ExperimentalLeanSphincsSafeSigner,
 		overrides: WebAuthnSignatureOverrides & ExperimentalLeanSphincsOverridesOption = {},
 	): string {
-		if (isLeanSphincsPublicKey(signer)) {
+		if (isExperimentalPostQuantumPublicKey(signer)) {
 			return ExperimentalSafeLeanSphincsAccount.leanSphincsOwnerAddress(
 				signer,
 				overrides.isInit ?? false,
@@ -745,8 +808,9 @@ export class ExperimentalSafeLeanSphincsAccount extends SafeMultiChainSigAccount
 		overrides: WebAuthnSignatureOverrides & ExperimentalLeanSphincsOverridesOption = {},
 	): SignerSignaturePair[] {
 		return expectedSigners.map((signer) => {
-			if (isLeanSphincsPublicKey(signer)) {
-				return ExperimentalSafeLeanSphincsVerifier.createDummySignerSignaturePair(
+			if (isExperimentalPostQuantumPublicKey(signer)) {
+				return ExperimentalPostQuantumSigners.createDummySignerSignaturePair(
+					signer,
 					ExperimentalSafeLeanSphincsAccount.leanSphincsOwnerAddress(
 						signer,
 						overrides.isInit,
@@ -829,7 +893,7 @@ export class ExperimentalSafeLeanSphincsAccount extends SafeMultiChainSigAccount
 	): string[] {
 		if (
 			userOperationsToSign.length < 1 ||
-			!signerSignaturePairs.some((pair) => isLeanSphincsPublicKey(pair.signer))
+			!signerSignaturePairs.some((pair) => isExperimentalPostQuantumPublicKey(pair.signer))
 		) {
 			// biome-ignore lint/complexity/noThisInStatic: keep the calling class as the receiver so a subclass's defaults apply
 			return super.formatSignaturesToUseroperationsSignatures(
@@ -852,7 +916,7 @@ export class ExperimentalSafeLeanSphincsAccount extends SafeMultiChainSigAccount
 			);
 			const owners = pairs
 				.map((pair, at) =>
-					isLeanSphincsPublicKey(signerSignaturePairs[at].signer) ? pair.signer : "",
+					isExperimentalPostQuantumPublicKey(signerSignaturePairs[at].signer) ? pair.signer : "",
 				)
 				.join(",");
 			let signatures = passes.get(owners);
@@ -885,17 +949,16 @@ export class ExperimentalSafeLeanSphincsAccount extends SafeMultiChainSigAccount
 					signature: signHash(signer, hash).serialized,
 				};
 			}
-			if (!isLeanSphincsKeySigner(signer)) {
+			if (!isExperimentalPostQuantumKeySigner(signer)) {
 				throw new TypeError(
-					`${method}: a signer is a leanSPHINCS signer (with its publicKey and signHash) ` +
-						"or the private key of an ECDSA owner",
+					`${method}: a signer is a post-quantum signer (leanSPHINCS, Falcon or WebAuthn ML-DSA, ` +
+						"with its publicKey) or the private key of an ECDSA owner",
 				);
 			}
-			const signature = signer.signHash(hash);
+			const signature = ExperimentalPostQuantumSigners.signHash(signer, hash);
 			if (typeof signature !== "string") {
 				throw new TypeError(
-					`${method}: this leanSPHINCS signer signs asynchronously, ` +
-						`use ${method}WithSigners for it`,
+					`${method}: this signer signs asynchronously, ` + `use ${method}WithSigners for it`,
 				);
 			}
 			return { signer: signer.publicKey, signature };
@@ -1040,7 +1103,7 @@ export class ExperimentalSafeLeanSphincsAccount extends SafeMultiChainSigAccount
 	 */
 	public signUserOperationWithSigners(
 		userOperation: UserOperationV9,
-		signers: ReadonlyArray<ExternalSigner | ExperimentalLeanSphincsKeySigner>,
+		signers: ReadonlyArray<ExternalSigner | ExperimentalPostQuantumKeySigner>,
 		chainId: bigint,
 		options: ExperimentalLeanSphincsSigningOptions = {},
 	): Promise<string> {
@@ -1049,8 +1112,12 @@ export class ExperimentalSafeLeanSphincsAccount extends SafeMultiChainSigAccount
 		return super.signUserOperationWithSigners(
 			userOperation,
 			signers.map((signer) =>
-				isLeanSphincsKeySigner(signer)
-					? (fromExperimentalSafeLeanSphincs({ signer, isInit, ...overrides }) as ExternalSigner)
+				isExperimentalPostQuantumKeySigner(signer)
+					? (ExperimentalPostQuantumSigners.toExternalSigner({
+							signer,
+							isInit,
+							...overrides,
+						}) as ExternalSigner)
 					: signer,
 			),
 			chainId,
@@ -1076,10 +1143,10 @@ export class ExperimentalSafeLeanSphincsAccount extends SafeMultiChainSigAccount
 	public async signUserOperationsWithSigners(
 		userOperationsToSign: ExperimentalLeanSphincsUserOperationToSign[],
 		signers: ReadonlyArray<
-			ExternalSigner<MultiOpSignContext<UserOperationV9>> | ExperimentalLeanSphincsKeySigner
+			ExternalSigner<MultiOpSignContext<UserOperationV9>> | ExperimentalPostQuantumKeySigner
 		>,
 	): Promise<string[]> {
-		if (!signers.some(isLeanSphincsKeySigner)) {
+		if (!signers.some(isExperimentalPostQuantumKeySigner)) {
 			return super.signUserOperationsWithSigners(
 				userOperationsToSign,
 				signers as ExternalSigner<MultiOpSignContext<UserOperationV9>>[],
@@ -1104,8 +1171,8 @@ export class ExperimentalSafeLeanSphincsAccount extends SafeMultiChainSigAccount
 		return super.signUserOperationsWithSigners(
 			userOperationsToSign,
 			signers.map((signer) =>
-				isLeanSphincsKeySigner(signer)
-					? (fromExperimentalSafeLeanSphincs({
+				isExperimentalPostQuantumKeySigner(signer)
+					? (ExperimentalPostQuantumSigners.toExternalSigner({
 							signer,
 							isInit,
 							...overrides,
@@ -1144,8 +1211,8 @@ export class ExperimentalSafeLeanSphincsAccount extends SafeMultiChainSigAccount
 			overrides.experimentalLeanSphincsOverrides,
 		);
 		const proxyOf = (owner: ExperimentalLeanSphincsSafeSigner): Signer =>
-			isLeanSphincsPublicKey(owner)
-				? ExperimentalSafeLeanSphincsVerifier.createSignerAddress(owner, leanSphincsOverrides)
+			isExperimentalPostQuantumPublicKey(owner)
+				? ExperimentalPostQuantumSigners.createSignerAddress(owner, leanSphincsOverrides)
 				: owner;
 		const metaTransactions = await super.createSwapOwnerMetaTransactions(
 			nodeRpcUrl,
@@ -1153,9 +1220,9 @@ export class ExperimentalSafeLeanSphincsAccount extends SafeMultiChainSigAccount
 			proxyOf(oldOwner),
 			overrides,
 		);
-		return isLeanSphincsPublicKey(newOwner)
+		return isExperimentalPostQuantumPublicKey(newOwner)
 			? [
-					ExperimentalSafeLeanSphincsVerifier.createDeploySignerMetaTransaction(
+					ExperimentalPostQuantumSigners.createDeploySignerMetaTransaction(
 						newOwner,
 						leanSphincsOverrides,
 					),
@@ -1183,8 +1250,8 @@ export class ExperimentalSafeLeanSphincsAccount extends SafeMultiChainSigAccount
 	): Promise<MetaTransaction> {
 		return super.createRemoveOwnerMetaTransaction(
 			nodeRpcUrl,
-			isLeanSphincsPublicKey(ownerToDelete)
-				? ExperimentalSafeLeanSphincsVerifier.createSignerAddress(
+			isExperimentalPostQuantumPublicKey(ownerToDelete)
+				? ExperimentalPostQuantumSigners.createSignerAddress(
 						ownerToDelete,
 						this.resolveLeanSphincsOverrides(overrides.experimentalLeanSphincsOverrides),
 					)
@@ -1210,19 +1277,19 @@ export class ExperimentalSafeLeanSphincsAccount extends SafeMultiChainSigAccount
 		overrides: Parameters<SafeAccount["createAddOwnerWithThresholdMetaTransactions"]>[2] &
 			ExperimentalLeanSphincsOverridesOption = {},
 	): Promise<MetaTransaction[]> {
-		if (!isLeanSphincsPublicKey(newOwner)) {
+		if (!isExperimentalPostQuantumPublicKey(newOwner)) {
 			return super.createAddOwnerWithThresholdMetaTransactions(newOwner, threshold, overrides);
 		}
 		const leanSphincsOverrides = this.resolveLeanSphincsOverrides(
 			overrides.experimentalLeanSphincsOverrides,
 		);
 		return [
-			ExperimentalSafeLeanSphincsVerifier.createDeploySignerMetaTransaction(
+			ExperimentalPostQuantumSigners.createDeploySignerMetaTransaction(
 				newOwner,
 				leanSphincsOverrides,
 			),
 			...(await super.createAddOwnerWithThresholdMetaTransactions(
-				ExperimentalSafeLeanSphincsVerifier.createSignerAddress(newOwner, leanSphincsOverrides),
+				ExperimentalPostQuantumSigners.createSignerAddress(newOwner, leanSphincsOverrides),
 				threshold,
 				overrides,
 			)),
