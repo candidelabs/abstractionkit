@@ -275,3 +275,15 @@ export {
 	fromExperimentalSafeFalcon,
 } from "./experimental/falcon/ExperimentalSafeFalconVerifier";
 export type { ExperimentalSharedSignerSafeInitializerParams } from "./experimental/safeSignerContracts";
+export type {
+	ExperimentalWebAuthnMlDsaAssertion,
+	ExperimentalWebAuthnMlDsaKeySigner,
+	ExperimentalWebAuthnMlDsaPublicKey,
+	ExperimentalWebAuthnMlDsaSafeInitializerParams,
+	ExperimentalWebAuthnMlDsaVerifierOverrides,
+	FromExperimentalSafeWebAuthnMlDsaParams,
+} from "./experimental/webAuthnMlDsa/ExperimentalSafeWebAuthnMlDsaVerifier";
+export {
+	ExperimentalSafeWebAuthnMlDsaVerifier,
+	fromExperimentalSafeWebAuthnMlDsa,
+} from "./experimental/webAuthnMlDsa/ExperimentalSafeWebAuthnMlDsaVerifier";
