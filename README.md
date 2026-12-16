@@ -17,12 +17,24 @@ AbstractionKit is agnostic of:
 
 ## Features
 
-- **Safe Accounts** with passkey authentication, social recovery, multisig, and allowance management
+- **Safe Accounts** with passkey authentication (see the [post-quantum notice](#passkeys-and-post-quantum-security)), social recovery, multisig, and allowance management
 - **EIP-7702** support via `Calibur7702Account` and `Simple7702Account`
 - **Gas abstraction** with sponsored UserOperations and ERC-20 gas payment via `CandidePaymaster`
 - **Multichain signatures** via `SafeMultiChainSigAccountV1` and `SafeMultiChainSigAccountV2` (sign once, replay across chains)
 - **Bundler client** compatible with standard ERC-4337 methods
 - **EntryPoint v0.6, v0.7, v0.8, and v0.9** support with a version-safe account/UserOp mapping
+
+## Passkeys and post-quantum security
+
+A passkey used as a Safe owner signs with P-256 (secp256r1), which is not post-quantum. The same holds for P-256 and WebAuthn keys on `Calibur7702Account`, and for ordinary ECDSA owners. This is a limit of the signature algorithm, not of passkeys.
+
+- Existing passkey accounts keep working, and no break of P-256 has been published.
+- Safe has stopped maintaining its passkey module.
+- If you are building now, enable account recovery and make sure an account's owner can be replaced. A Safe keeps its address when its owner changes.
+
+The full notice is in the [passkeys guide](https://docs.candide.dev/wallet/plugins/passkeys/#passkeys-and-post-quantum-security), where migration steps will be published.
+
+Other keys are not post-quantum either: recovery guardians and allowance delegates on ordinary keys, and the EOA key of an EIP-7702 account (`Simple7702Account`, `Calibur7702Account`), which keeps full control of the account. See [Preparing accounts for post-quantum signatures](https://docs.candide.dev/blog/post-quantum-accounts).
 
 ## Docs
 
@@ -323,6 +335,8 @@ After the first UserOp deploys the delegation, subsequent UserOps no longer need
 
 ### Calibur 7702: register a WebAuthn passkey
 
+P-256 keys are not post-quantum. See [Passkeys and post-quantum security](#passkeys-and-post-quantum-security).
+
 ```typescript
 import { Calibur7702Account } from "abstractionkit";
 
@@ -342,6 +356,8 @@ const response = await account.sendUserOperation(userOp, bundlerRpc);
 ```
 
 ### Calibur 7702: sign a UserOp with a registered passkey
+
+P-256 keys are not post-quantum. See [Passkeys and post-quantum security](#passkeys-and-post-quantum-security).
 
 ```typescript
 import { Calibur7702Account, createUserOperationHash } from "abstractionkit";

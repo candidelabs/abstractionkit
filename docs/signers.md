@@ -26,3 +26,5 @@ Use context in custom signers for policy checks, audit logs, user prompts, or te
 Safe WebAuthn and EIP-1271 signers must be tagged with `type: "contract"` so Safe signature formatting uses a dynamic contract-signature segment. EOA signers can omit `type` or set `type: "ecdsa"`.
 
 For WebAuthn, pass the same account class and WebAuthn overrides used when the Safe was initialized. The signer address is the shared signer for init operations and the deterministic verifier proxy after deployment.
+
+A passkey used as a Safe owner signs with P-256, which is not post-quantum. See [Passkeys and post-quantum security](https://docs.candide.dev/wallet/plugins/passkeys/#passkeys-and-post-quantum-security).

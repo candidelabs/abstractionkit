@@ -282,7 +282,13 @@ export interface SafeUserOperationV9TypedMessageValue
 /** An Ethereum address string representing an ECDSA signer. */
 export type ECDSAPublicAddress = string;
 
-/** WebAuthn/Passkey public key with x,y coordinates on the P-256 curve. */
+/**
+ * WebAuthn/Passkey public key with x,y coordinates on the P-256 curve.
+ *
+ * Post-quantum notice: this key signs with P-256, which is not post-quantum.
+ * Existing accounts keep working. Build so the owner can be replaced. See
+ * https://docs.candide.dev/wallet/plugins/passkeys/#passkeys-and-post-quantum-security
+ */
 export interface WebauthnPublicKey {
 	/** X coordinate of the public key */
 	x: bigint;

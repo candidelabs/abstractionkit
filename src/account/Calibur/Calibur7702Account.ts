@@ -852,6 +852,11 @@ export class Calibur7702Account
 
 	/**
 	 * Create a WebAuthn P-256 key descriptor from public key coordinates.
+	 *
+	 * Post-quantum notice: this key signs with P-256, which is not post-quantum.
+	 * Existing accounts keep working. Build so the owner can be replaced. See
+	 * https://docs.candide.dev/wallet/plugins/passkeys/#passkeys-and-post-quantum-security
+	 *
 	 * @param x - The x coordinate of the P-256 public key
 	 * @param y - The y coordinate of the P-256 public key
 	 * @returns A {@link CaliburKey} with type WebAuthnP256
@@ -865,6 +870,11 @@ export class Calibur7702Account
 
 	/**
 	 * Create a raw P-256 key descriptor from public key coordinates.
+	 *
+	 * Post-quantum notice: this key signs with P-256, which is not post-quantum.
+	 * Existing accounts keep working. Build so the owner can be replaced. See
+	 * https://docs.candide.dev/wallet/plugins/passkeys/#passkeys-and-post-quantum-security
+	 *
 	 * @param x - The x coordinate of the P-256 public key
 	 * @param y - The y coordinate of the P-256 public key
 	 * @returns A {@link CaliburKey} with type P256

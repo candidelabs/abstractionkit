@@ -19,7 +19,13 @@ export type WebauthnAssertionFetcher = (
 	challenge: Uint8Array,
 ) => Promise<WebauthnSignatureData>;
 
-/** Parameters for {@link fromSafeWebauthn}. */
+/**
+ * Parameters for {@link fromSafeWebauthn}.
+ *
+ * Post-quantum notice: this key signs with P-256, which is not post-quantum.
+ * Existing accounts keep working. Build so the owner can be replaced. See
+ * https://docs.candide.dev/wallet/plugins/passkeys/#passkeys-and-post-quantum-security
+ */
 export interface FromSafeWebauthnParams {
 	/** WebAuthn public key (P-256 x/y coordinates) backing this signer. */
 	publicKey: WebauthnPublicKey;
@@ -107,6 +113,10 @@ export interface FromSafeWebauthnParams {
  * produces a signature pointing at an address that isn't an owner; on-chain
  * `checkSignatures` reverts with `GS026` and the bundler surfaces it as a
  * generic "Invalid UserOp signature" with no offline diagnostic.
+ *
+ * Post-quantum notice: this key signs with P-256, which is not post-quantum.
+ * Existing accounts keep working. Build so the owner can be replaced. See
+ * https://docs.candide.dev/wallet/plugins/passkeys/#passkeys-and-post-quantum-security
  *
  * @example
  * import { fromSafeWebauthn, SafeAccountV0_3_0 } from "abstractionkit";
