@@ -68,17 +68,19 @@ describe('decodeTokenQuote: real on-chain operations', () => {
 
 // ── Synthetic operations for the branches real traffic does not exercise ──
 
-const CANDIDE_V7 = '0x8b1f6cb5d062aa2ce8d581942bbb960420d875ba';
-const CANDIDE_V9 = '0xca944fb73fa5191969014ded9bb075381d59c7de';
-const CANDIDE_V6 = '0x36f4aa64673568782461bf03c75462f8ef0a1b76';
+// Candide v4, one per EntryPoint
+const CANDIDE_V6 = '0xcad1def0aa5cb55b1b9496012772f51a3153df46';
+const CANDIDE_V7 = '0xcad1de654b0e902fc0213775ddfbee4596a7df47';
+const CANDIDE_V8 = '0xcad1de98554447cc08779830d9513b9d96a9af48';
+const CANDIDE_V9 = '0xcad1de79f813cc0d724821ca165d042a669e6f49';
 const PIMLICO_V7 = '0x777777777777AeC03fd955926DbF81597e66834C';
 const TOKEN = '0x' + 'bb'.repeat(20);
 const USDC = '0xA0b86991c6218b36c1d19D4a2e9Eb0cE3606eB48';
 const SIG = '11'.repeat(65);
 const hex = (value, bytes) => BigInt(value).toString(16).padStart(bytes * 2, '0');
 
-function candideData({ mode = 0, markupMode = 0, trusted = false, slot = 0, validUntil = 1_800_000_000, rate = 10n ** 18n, markup } = {}) {
-  let data = hex(mode, 1) + hex(markupMode, 1) + (trusted ? '00' : '');
+function candideData({ mode = 0, markupMode = 0, trusted = 0, slot = 0, validUntil = 1_800_000_000, rate = 10n ** 18n, markup } = {}) {
+  let data = hex(mode, 1) + hex(markupMode, 1) + hex(trusted, 1);
   if (mode === 2) return data + hex(validUntil, 6) + SIG;
   data += hex(slot, 1) + hex(validUntil, 6) + hex(rate, 32);
   if (markup != null) data += hex(markup, 32);
@@ -107,21 +109,36 @@ function v7Op(paymaster, paymasterData) {
 
 // 420,000 gas at 1 gwei
 const MAX_GAS_COST = 420_000n * 1_000_000_000n;
+// The post-op charge on v0.7+: v7Op's paymasterPostOpGasLimit of 40,000 at 1 gwei
+const POST_OP = 40_000n * 1_000_000_000n;
 
 describe('decodeTokenQuote: Candide paymaster data', () => {
-  test('token mode, no markup: token, rate, validity and the post-op bound', async () => {
+  test('token mode, no markup: token, rate, validity and the paymasterPostOpGasLimit bound', async () => {
     const quote = await decodeTokenQuote(v7Op(CANDIDE_V7, candideData({ rate: 3n * 10n ** 9n })), fakeNode(USDC));
     expect(quote).toMatchObject({ provider: 'candide', token: USDC, exchangeRate: 3n * 10n ** 9n, validUntil: 1_800_000_000 });
-    expect(quote.maxTokenCost).toBe(((MAX_GAS_COST + 35_000n * 1_000_000_000n) * 3n * 10n ** 9n) / 10n ** 18n);
+    expect(quote.maxTokenCost).toBe(((MAX_GAS_COST + POST_OP) * 3n * 10n ** 9n) / 10n ** 18n);
     expect(quote.validAfter).toBeUndefined();
   });
 
-  test('EntryPoint v0.9 layout skips the trusted-bundlers byte', async () => {
-    const quote = await decodeTokenQuote(v7Op(CANDIDE_V9, candideData({ trusted: true, rate: 7n })), fakeNode(USDC));
+  test.each([[CANDIDE_V8], [CANDIDE_V9]])('%s bounds the post-op the same way', async (paymaster) => {
+    const quote = await decodeTokenQuote(v7Op(paymaster, candideData({ rate: 3n * 10n ** 9n })), fakeNode(USDC));
+    expect(quote.maxTokenCost).toBe(((MAX_GAS_COST + POST_OP) * 3n * 10n ** 9n) / 10n ** 18n);
+  });
+
+  test('the trusted-bundlers byte is skipped whatever its value', async () => {
+    const quote = await decodeTokenQuote(v7Op(CANDIDE_V7, candideData({ trusted: 1, rate: 7n })), fakeNode(USDC));
     expect(quote.exchangeRate).toBe(7n);
   });
 
-  test('EntryPoint v0.6 reads paymasterAndData after the address', async () => {
+  test('the v4 service dummy data decodes', async () => {
+    // pm_supportedERC20Tokens dummyPaymasterAndData from /public/v4/11155111, EntryPoint v0.7
+    const dummy = '0000000100000000ffff' + '00'.repeat(30) + 'ffff' + '01'.repeat(64) + '1c';
+    const quote = await decodeTokenQuote(v7Op(CANDIDE_V7, dummy), fakeNode(USDC));
+    expect(quote.validUntil).toBe(0xffff);
+    expect(quote.exchangeRate).toBe(0xffffn);
+  });
+
+  test('EntryPoint v0.6 reads paymasterAndData after the address and charges COST_OF_POST', async () => {
     const op = {
       sender: '0x' + '1'.repeat(40), nonce: 0n, initCode: '0x', callData: '0x',
       callGasLimit: 100_000n, verificationGasLimit: 200_000n, preVerificationGas: 50_000n,
@@ -143,30 +160,30 @@ describe('decodeTokenQuote: Candide paymaster data', () => {
     const markup = 11n * 10n ** 25n; // 1.1x
     const quote = await decodeTokenQuote(v7Op(CANDIDE_V7, candideData({ markupMode: 2, rate: 10n ** 18n, markup })), fakeNode(USDC));
     expect(quote.exchangeRate).toBe(10n ** 18n);
-    expect(quote.maxTokenCost).toBe(((MAX_GAS_COST + 35_000n * 1_000_000_000n) * 11n) / 10n);
+    expect(quote.maxTokenCost).toBe(((MAX_GAS_COST + POST_OP) * 11n) / 10n);
   });
 
   test('a custom markup of zero keeps the signed rate, as the contract does', async () => {
     const quote = await decodeTokenQuote(v7Op(CANDIDE_V7, candideData({ markupMode: 2, rate: 3n * 10n ** 9n, markup: 0n })), fakeNode(USDC));
-    expect(quote.maxTokenCost).toBe(((MAX_GAS_COST + 35_000n * 1_000_000_000n) * 3n * 10n ** 9n) / 10n ** 18n);
+    expect(quote.maxTokenCost).toBe(((MAX_GAS_COST + POST_OP) * 3n * 10n ** 9n) / 10n ** 18n);
   });
 
   test('on-chain markup mode applies the markup read from the paymaster contract', async () => {
     const node = fakeNode(USDC, 11n * 10n ** 25n); // 1.1x in the token table
     const quote = await decodeTokenQuote(v7Op(CANDIDE_V7, candideData({ markupMode: 1, rate: 10n ** 18n })), node);
     expect(quote.exchangeRate).toBe(10n ** 18n);
-    expect(quote.maxTokenCost).toBe(((MAX_GAS_COST + 35_000n * 1_000_000_000n) * 11n) / 10n);
+    expect(quote.maxTokenCost).toBe(((MAX_GAS_COST + POST_OP) * 11n) / 10n);
     expect(node.calls).toHaveLength(1); // the same getTokens call that reads the token
   });
 
   test('on-chain markup of zero keeps the signed rate, as the contract does', async () => {
     const quote = await decodeTokenQuote(v7Op(CANDIDE_V7, candideData({ markupMode: 1, rate: 3n * 10n ** 9n })), fakeNode(USDC, 0n));
-    expect(quote.maxTokenCost).toBe(((MAX_GAS_COST + 35_000n * 1_000_000_000n) * 3n * 10n ** 9n) / 10n ** 18n);
+    expect(quote.maxTokenCost).toBe(((MAX_GAS_COST + POST_OP) * 3n * 10n ** 9n) / 10n ** 18n);
   });
 
   test('the on-chain markup is ignored outside on-chain markup mode', async () => {
     const quote = await decodeTokenQuote(v7Op(CANDIDE_V7, candideData({ rate: 3n * 10n ** 9n })), fakeNode(USDC, 11n * 10n ** 25n));
-    expect(quote.maxTokenCost).toBe(((MAX_GAS_COST + 35_000n * 1_000_000_000n) * 3n * 10n ** 9n) / 10n ** 18n);
+    expect(quote.maxTokenCost).toBe(((MAX_GAS_COST + POST_OP) * 3n * 10n ** 9n) / 10n ** 18n);
   });
 
   test.each([1, 3])('unsupported mode %i throws BAD_DATA', async (mode) => {

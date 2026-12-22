@@ -82,10 +82,10 @@ Candide hosts both bundler and paymaster under the same base URL. Get an API key
 
 ```typescript
 // Authenticated
-const rpc = "https://api.candide.dev/api/v3/11155111/YOUR_API_KEY";
+const rpc = "https://api.candide.dev/api/v4/11155111/YOUR_API_KEY";
 
 // Or public (no key required)
-// const rpc = "https://api.candide.dev/public/v3/11155111";
+// const rpc = "https://api.candide.dev/public/v4/11155111";
 ```
 
 ## Recipes
@@ -100,7 +100,7 @@ import { SafeAccountV0_3_0 } from "abstractionkit";
 const ownerPublicAddress = "0xOwner";
 const ownerPrivateKey = "0xPrivateKey";
 const nodeRpc = "https://rpc.example.com";
-const bundlerRpc = "https://api.candide.dev/api/v3/11155111/YOUR_API_KEY";
+const bundlerRpc = "https://api.candide.dev/api/v4/11155111/YOUR_API_KEY";
 const chainId = 11155111n; // Sepolia
 
 // Initialize new account (deploys on first UserOp)
@@ -149,7 +149,7 @@ const userOp = await smartAccount.createUserOperation(
 ```typescript
 import { SafeAccountV0_3_0, CandidePaymaster } from "abstractionkit";
 
-const paymaster = new CandidePaymaster("https://api.candide.dev/api/v3/11155111/YOUR_API_KEY");
+const paymaster = new CandidePaymaster("https://api.candide.dev/api/v4/11155111/YOUR_API_KEY");
 
 // Create the UserOp first (without paymaster)
 const userOp = await smartAccount.createUserOperation(
@@ -179,7 +179,7 @@ const response = await smartAccount.sendUserOperation(sponsoredOp, bundlerRpc);
 ```typescript
 import { SafeAccountV0_3_0, CandidePaymaster } from "abstractionkit";
 
-const paymaster = new CandidePaymaster("https://api.candide.dev/api/v3/11155111/YOUR_API_KEY");
+const paymaster = new CandidePaymaster("https://api.candide.dev/api/v4/11155111/YOUR_API_KEY");
 const gasTokenAddress = "0xERC20TokenAddress"; // must be supported by paymaster
 
 const userOp = await smartAccount.createUserOperation(
@@ -291,7 +291,7 @@ import {
 const eoaAddress = "0xYourEOA";
 const privateKey = "0xYourPrivateKey";
 const nodeRpc = "https://rpc.example.com";
-const bundlerRpc = "https://api.candide.dev/api/v3/11155111/YOUR_API_KEY";
+const bundlerRpc = "https://api.candide.dev/api/v4/11155111/YOUR_API_KEY";
 const chainId = 11155111n;
 
 // The EOA address becomes the smart account address after delegation.
