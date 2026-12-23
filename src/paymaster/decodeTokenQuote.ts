@@ -11,11 +11,6 @@ export type TokenPaymasterProvider = "candide" | "pimlico";
 /** Layout of a known token paymaster deployment. */
 export type KnownTokenPaymaster = {
 	provider: TokenPaymasterProvider;
-	/**
-	 * Set for Candide's EntryPoint v0.9 paymaster, whose data carries an extra
-	 * `allowOnlyTrustedBundlers` byte after the markup mode.
-	 */
-	hasTrustedBundlersFlag?: boolean;
 };
 
 /**
@@ -63,16 +58,21 @@ export type DecodeTokenQuoteOverrides = {
 
 /** Known token paymaster deployments; the same address on every chain. */
 const KNOWN_TOKEN_PAYMASTERS: Record<string, KnownTokenPaymaster> = {
-	"0x36f4aa64673568782461bf03c75462f8ef0a1b76": { provider: "candide" }, // EntryPoint v0.6
-	"0x8b1f6cb5d062aa2ce8d581942bbb960420d875ba": { provider: "candide" }, // EntryPoint v0.7
-	"0xa8151918eac3818deb713d3dbbb7930329fe86ed": { provider: "candide" }, // EntryPoint v0.8
-	"0xca944fb73fa5191969014ded9bb075381d59c7de": { provider: "candide", hasTrustedBundlersFlag: true }, // EntryPoint v0.9
+	// Candide v4 (`/v4/` endpoints): CandidePaymaster0xV4 behind upgradeable proxies
+	"0xcad1def0aa5cb55b1b9496012772f51a3153df46": { provider: "candide" }, // EntryPoint v0.6
+	"0xcad1de654b0e902fc0213775ddfbee4596a7df47": { provider: "candide" }, // EntryPoint v0.7
+	"0xcad1de98554447cc08779830d9513b9d96a9af48": { provider: "candide" }, // EntryPoint v0.8
+	"0xcad1de79f813cc0d724821ca165d042a669e6f49": { provider: "candide" }, // EntryPoint v0.9
 	"0x6666666666667849c56f2850848ce1c4da65c68b": { provider: "pimlico" }, // EntryPoint v0.6
 	"0x777777777777aec03fd955926dbf81597e66834c": { provider: "pimlico" }, // EntryPoint v0.7
 	"0x888888888888ec68a58ab8094cc1ad20ba3d2402": { provider: "pimlico" }, // EntryPoint v0.8
 };
 
-/** Candide paymaster post-operation gas overhead (`COST_OF_POST`). */
+/**
+ * Candide's post-operation gas charge on EntryPoint v0.6 (`COST_OF_POST`),
+ * which has no paymaster post-op gas limit. On v0.7+ the paymaster charges
+ * the operation's `paymasterPostOpGasLimit` instead.
+ */
 const CANDIDE_COST_OF_POST = 35000n;
 /** Candide price markup denominator (`PRICE_DENOMINATOR`). */
 const CANDIDE_PRICE_DENOMINATOR = 10n ** 26n;
@@ -150,17 +150,17 @@ function paymasterDataHex(userOperation: AnyUserOperation): string {
  */
 function parseCandide(
 	hex: string,
-	known: KnownTokenPaymaster,
 	maxGasCost: bigint,
 	maxFeePerGas: bigint,
+	postOpGas: bigint,
 ): ParsedCandideData | null {
 	const reader = new ByteReader(hex, "candide");
 	const mode = Number(reader.uint(1));
 	const markupMode = Number(reader.uint(1));
-	if (known.hasTrustedBundlersFlag) reader.read(1);
+	reader.read(1); // allowOnlyTrustedBundlers
 	if (mode === 2) return null; // FREE: sponsored, no token payment
 	if (mode !== 0) {
-		// 1 = TOKEN (rate cached on-chain), 3 = TOKEN_WITH_FIXED_FEE (v0.9)
+		// 1 = TOKEN (rate cached on-chain), 3 = TOKEN_WITH_FIXED_FEE: never issued by Candide's service
 		throw new AbstractionKitError("BAD_DATA", `unsupported Candide paymaster mode ${mode}`, {
 			context: { mode },
 		});
@@ -183,7 +183,7 @@ function parseCandide(
 			{ context: { markupMode } },
 		);
 	}
-	const maxCostWei = maxGasCost + CANDIDE_COST_OF_POST * maxFeePerGas;
+	const maxCostWei = maxGasCost + postOpGas * maxFeePerGas;
 	return { gasTokenSlot, exchangeRate, priceMarkup, maxCostWei, validUntil };
 }
 
@@ -290,7 +290,7 @@ async function readCandideGasToken(
  * It reads nothing from `callData`, so it works for any account.
  *
  * Meant for co-signers who did not build the operation and so never saw its
- * `TokenQuote`. Supports Candide's (EntryPoint v0.6 to v0.9) and Pimlico's
+ * `TokenQuote`. Supports Candide's v4 (EntryPoint v0.6 to v0.9) and Pimlico's
  * (v0.6 to v0.8) token paymasters, identified by address.
  *
  * @param userOperation - The finished UserOperation
@@ -355,7 +355,11 @@ export async function decodeTokenQuote(
 		};
 	}
 
-	const parsed = parseCandide(hex, known, maxGasCost, userOperation.maxFeePerGas);
+	const postOpGas =
+		"initCode" in userOperation
+			? CANDIDE_COST_OF_POST
+			: (userOperation.paymasterPostOpGasLimit ?? 0n);
+	const parsed = parseCandide(hex, maxGasCost, userOperation.maxFeePerGas, postOpGas);
 	if (parsed == null) return null;
 	const gasToken = await readCandideGasToken(nodeRpcUrl, key, parsed.gasTokenSlot);
 	return {

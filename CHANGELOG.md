@@ -1,5 +1,19 @@
 # Changelog
 
+## 2.3.0
+
+### Behaviour Changes
+
+- **`decodeTokenQuote` no longer decodes Candide's v3 token paymasters.** Candide's `/v3/` endpoints shut down on 2027-01-31, and `CandidePaymaster.decodeTokenQuote` / `Erc7677Paymaster.decodeTokenQuote` now know the v4 paymasters instead. (#281)
+
+### New Features
+
+- **Decode the token payment of Candide's v4 token paymasters**, on EntryPoint v0.6 to v0.9. On v0.7 and later, `maxTokenCost` counts the operation's `paymasterPostOpGasLimit` as the post-operation overhead, which is what the v4 paymasters charge; v0.6 keeps the fixed 35,000 gas. (#281)
+
+### Documentation
+
+- The README is shorter and uses the current defaults, and the Candide endpoints in the README and the API docs point to `/v4/`. (#281, #282, #283)
+
 ## 2.2.0
 
 ### New Features
