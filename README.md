@@ -1,5 +1,5 @@
 <div align="center">
-<img alt="AbstractionKit" src="https://github.com/user-attachments/assets/ad202256-d3c2-40d3-ac70-c458f9ab0c1c">
+<img alt="Candide AbstractionKit" src="https://raw.githubusercontent.com/candidelabs/abstractionkit/dev/docs/banner.jpg">
 </div>
 
 # AbstractionKit
