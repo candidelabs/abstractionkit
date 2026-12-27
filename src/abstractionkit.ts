@@ -225,6 +225,21 @@ export {
 	createEip7702TransactionHash,
 	signHash,
 } from "./utils7702";
+export type { Frame, FrameTransaction } from "./frameTransaction";
+export {
+	createFrameTransactionHash,
+	createFrameTransactionSignatureHash,
+	createProofFrame,
+	encodeFrameTransaction,
+	FRAME_FLAG_APPROVE_EXECUTION,
+	FRAME_FLAG_APPROVE_EXECUTION_AND_PAYMENT,
+	FRAME_FLAG_APPROVE_PAYMENT,
+	FRAME_FLAG_ATOMIC_BATCH,
+	FRAME_FLAG_ELIDED,
+	FRAME_TX_TYPE,
+	FrameMode,
+	setFrameProof,
+} from "./frameTransaction";
 export type { AccountInfo } from "./utils8141";
 export {
 	EIP7702_DELEGATION_PREFIX,
