@@ -14,8 +14,8 @@ const {
     FRAME_FLAG_APPROVE_EXECUTION_AND_PAYMENT,
     FrameMode,
     getAccountInfo,
-    LeanSphincsSigner,
     setFrameProof,
+    WasmLeanSphincsSigner,
 } = require('../../dist/index.cjs');
 const { startReth } = require('./_reth.cjs');
 
@@ -65,7 +65,13 @@ describe('DefaultFrameAccount migration on reth of hegota-devnet-1', () => {
         return account;
     };
 
-    const newLeanSphincsSigner = () => LeanSphincsSigner.fromSeed(randomBytes(32));
+    // The signer in WebAssembly: the keys and the signatures of the one in TypeScript, far faster.
+    const signers = [];
+    const newLeanSphincsSigner = async () => {
+        const signer = await WasmLeanSphincsSigner.fromSeed(randomBytes(32));
+        signers.push(signer);
+        return signer;
+    };
 
     // An EIP-7702 transaction that the account sends itself: it delegates to
     // `delegate`, or clears its delegation when that is the zero address.
@@ -105,11 +111,15 @@ describe('DefaultFrameAccount migration on reth of hegota-devnet-1', () => {
         chainId = BigInt(await node.rpc('eth_chainId'));
     });
 
-    afterAll(() => node?.stop());
+    afterAll(async () => {
+        // zeroes the secrets of the keys in the memory of the module
+        for (const signer of signers) signer.free();
+        await node?.stop();
+    });
 
     test('an ordinary account migrates, with its keys in hand', async () => {
         const account = await fundedAccount();
-        const leanSphincs = newLeanSphincsSigner();
+        const leanSphincs = await newLeanSphincsSigner();
         expect(await getAccountInfo(account.address, node.rpcUrl)).toEqual({ kind: 'empty' });
 
         const transaction = await DefaultFrameAccount.createMigrationTransaction(
@@ -138,7 +148,7 @@ describe('DefaultFrameAccount migration on reth of hegota-devnet-1', () => {
 
     test('an ordinary account migrates, with signatures made elsewhere', async () => {
         const account = await fundedAccount();
-        const leanSphincs = newLeanSphincsSigner();
+        const leanSphincs = await newLeanSphincsSigner();
 
         const transaction = await DefaultFrameAccount.createMigrationTransaction(
             account.address,
@@ -157,7 +167,7 @@ describe('DefaultFrameAccount migration on reth of hegota-devnet-1', () => {
 
     test('a migrated account sends with its new key, and no longer with its ECDSA key', async () => {
         const account = await fundedAccount();
-        const leanSphincs = newLeanSphincsSigner();
+        const leanSphincs = await newLeanSphincsSigner();
         const migration = await DefaultFrameAccount.createMigrationTransaction(
             account.address,
             leanSphincs.publicKey,
@@ -237,7 +247,7 @@ describe('DefaultFrameAccount migration on reth of hegota-devnet-1', () => {
 
     test('an account cannot migrate twice', async () => {
         const account = await fundedAccount();
-        const leanSphincs = newLeanSphincsSigner();
+        const leanSphincs = await newLeanSphincsSigner();
         const transaction = await DefaultFrameAccount.createMigrationTransaction(
             account.address,
             leanSphincs.publicKey,
@@ -255,7 +265,7 @@ describe('DefaultFrameAccount migration on reth of hegota-devnet-1', () => {
 
     test('the node refuses a migration with a signature of another key', async () => {
         const account = await fundedAccount();
-        const leanSphincs = newLeanSphincsSigner();
+        const leanSphincs = await newLeanSphincsSigner();
         const transaction = await DefaultFrameAccount.createMigrationTransaction(
             account.address,
             leanSphincs.publicKey,
@@ -268,7 +278,7 @@ describe('DefaultFrameAccount migration on reth of hegota-devnet-1', () => {
         await expect(
             DefaultFrameAccount.sendMigrationTransaction(
                 transaction,
-                { ...good, leanSphincs: newLeanSphincsSigner().signMessage(hashes.leanSphincs) },
+                { ...good, leanSphincs: (await newLeanSphincsSigner()).signMessage(hashes.leanSphincs) },
                 node.rpcUrl,
             ),
         ).rejects.toThrow();
@@ -289,7 +299,7 @@ describe('DefaultFrameAccount migration on reth of hegota-devnet-1', () => {
 
     test('an EIP-7702 delegated account migrates once it has cleared its delegation', async () => {
         const account = await fundedAccount();
-        const leanSphincs = newLeanSphincsSigner();
+        const leanSphincs = await newLeanSphincsSigner();
         // any contract: the deposit contract of the genesis
         const wallet = '0x00000000219ab540356cbb839cbe05303d7705fa';
 

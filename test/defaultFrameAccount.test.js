@@ -13,6 +13,7 @@ const {
     EIP8141_SECP256K1_VERIFIER,
     FrameMode,
     LeanSphincsSigner,
+    WasmLeanSphincsSigner,
 } = require('../dist/index.cjs');
 
 const WALLET = `0x${'11'.repeat(20)}`;
@@ -193,6 +194,29 @@ describe('DefaultFrameAccount migration, offline', () => {
         expect(LeanSphincsSigner.verifyMessage(leanSphincs.publicKey, hashes.leanSphincs, expected.leanSphincs)).toBe(
             true,
         );
+    });
+
+    test('the signer in WebAssembly signs as the one in TypeScript', async () => {
+        const transaction = await create();
+        const hashes = DefaultFrameAccount.createMigrationTransactionHash(transaction);
+        const wasm = await WasmLeanSphincsSigner.fromSeed(new Uint8Array(32).fill(5));
+        expect(wasm.publicKey).toEqual(leanSphincs.publicKey);
+        expect(await DefaultFrameAccount.signMigrationTransaction(transaction, account.privateKey, wasm)).toEqual({
+            ecdsa: account.signingKey.sign(hashes.ecdsa).serialized,
+            leanSphincs: leanSphincs.signMessage(hashes.leanSphincs),
+        });
+
+        // the key of another seed is not the key of the transaction
+        const other = await WasmLeanSphincsSigner.fromSeed(new Uint8Array(32).fill(6));
+        await expect(
+            DefaultFrameAccount.signMigrationTransaction(transaction, account.privateKey, other),
+        ).rejects.toThrow(/does not hold the key/);
+        // and a key that was freed signs no more
+        wasm.free();
+        await expect(
+            DefaultFrameAccount.signMigrationTransaction(transaction, account.privateKey, wasm),
+        ).rejects.toThrow(/freed/);
+        other.free();
     });
 
     test('a key that is not the one of the transaction does not sign', async () => {
