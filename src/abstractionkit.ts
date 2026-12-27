@@ -68,6 +68,13 @@ export {
 	SafeModuleExecutorFunctionSelector,
 	WebauthnDummySignerSignaturePair,
 } from "./account/Safe/types";
+export type {
+	LeanSphincsMessageSigner,
+	MigrationResult,
+	MigrationTransactionHashes,
+	MigrationTransactionSignatures,
+} from "./account/frame/DefaultFrameAccount";
+export { DefaultFrameAccount } from "./account/frame/DefaultFrameAccount";
 export { SendUseroperationResponse } from "./account/SendUseroperationResponse";
 export { SmartAccount } from "./account/SmartAccount";
 export { Simple7702Account } from "./account/simple/Simple7702Account";
