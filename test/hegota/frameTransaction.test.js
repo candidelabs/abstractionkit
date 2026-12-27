@@ -8,6 +8,7 @@ const {
     DefaultFrameAccount,
     FRAME_FLAG_ATOMIC_BATCH,
     getDefaultAccountKey,
+    memorySignatureCountStore,
     WasmLeanSphincsSigner,
 } = require('../../dist/index.cjs');
 const { startReth } = require('./_reth.cjs');
@@ -68,7 +69,7 @@ describe('DefaultFrameAccount transactions on reth of hegota-devnet-1', () => {
         });
         await waitForReceipt(await node.rpc('eth_sendRawTransaction', [raw]));
 
-        signer = await WasmLeanSphincsSigner.fromSeed(randomBytes(32));
+        signer = await WasmLeanSphincsSigner.fromSeed(randomBytes(32), memorySignatureCountStore(), { startAt: 0 });
         const migration = await DefaultFrameAccount.createMigrationTransaction(
             account.address,
             signer.publicKey,
@@ -188,13 +189,13 @@ describe('DefaultFrameAccount transactions on reth of hegota-devnet-1', () => {
             [transfer(newAddress(), 1n)],
             node.rpcUrl,
         );
-        const other = await WasmLeanSphincsSigner.fromSeed(randomBytes(32));
+        const other = await WasmLeanSphincsSigner.fromSeed(randomBytes(32), memorySignatureCountStore(), { startAt: 0 });
         await expect(DefaultFrameAccount.signFrameTransaction(transaction, other)).rejects.toThrow(
             /does not hold the key/,
         );
         const message = createFrameTransactionSignatureHash(transaction);
         await expect(
-            DefaultFrameAccount.sendFrameTransaction(transaction, other.signMessage(message), node.rpcUrl),
+            DefaultFrameAccount.sendFrameTransaction(transaction, await other.signMessage(message), node.rpcUrl),
         ).rejects.toThrow();
         other.free();
 

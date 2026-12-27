@@ -14,6 +14,7 @@ const {
     FRAME_FLAG_APPROVE_EXECUTION_AND_PAYMENT,
     FrameMode,
     getAccountInfo,
+    memorySignatureCountStore,
     setFrameProof,
     WasmLeanSphincsSigner,
 } = require('../../dist/index.cjs');
@@ -68,7 +69,7 @@ describe('DefaultFrameAccount migration on reth of hegota-devnet-1', () => {
     // The signer in WebAssembly: the keys and the signatures of the one in TypeScript, far faster.
     const signers = [];
     const newLeanSphincsSigner = async () => {
-        const signer = await WasmLeanSphincsSigner.fromSeed(randomBytes(32));
+        const signer = await WasmLeanSphincsSigner.fromSeed(randomBytes(32), memorySignatureCountStore(), { startAt: 0 });
         signers.push(signer);
         return signer;
     };
@@ -159,7 +160,7 @@ describe('DefaultFrameAccount migration on reth of hegota-devnet-1', () => {
         const hashes = DefaultFrameAccount.createMigrationTransactionHash(transaction);
         const signatures = {
             ecdsa: account.signingKey.sign(hashes.ecdsa).serialized,
-            leanSphincs: leanSphincs.signMessage(hashes.leanSphincs),
+            leanSphincs: await leanSphincs.signMessage(hashes.leanSphincs),
         };
         const result = await DefaultFrameAccount.sendMigrationTransaction(transaction, signatures, node.rpcUrl);
         expect(result.accountInfo).toEqual(MIGRATED);
@@ -219,7 +220,7 @@ describe('DefaultFrameAccount migration on reth of hegota-devnet-1', () => {
         let transaction = await transfer(
             createProofFrame(EIP8141_LEANSPHINCS_VERIFIER, key, 40, 6772, DefaultFrameAccount.LEANSPHINCS_PROOF_GAS),
         );
-        const signature = leanSphincs.signMessage(createFrameTransactionSignatureHash(transaction));
+        const signature = await leanSphincs.signMessage(createFrameTransactionSignatureHash(transaction));
         transaction.frames[0] = setFrameProof(transaction.frames[0], signature);
         const receipt = await waitForReceipt(
             await node.rpc('eth_sendRawTransaction', [encodeFrameTransaction(transaction)]),
@@ -278,7 +279,7 @@ describe('DefaultFrameAccount migration on reth of hegota-devnet-1', () => {
         await expect(
             DefaultFrameAccount.sendMigrationTransaction(
                 transaction,
-                { ...good, leanSphincs: (await newLeanSphincsSigner()).signMessage(hashes.leanSphincs) },
+                { ...good, leanSphincs: await (await newLeanSphincsSigner()).signMessage(hashes.leanSphincs) },
                 node.rpcUrl,
             ),
         ).rejects.toThrow();

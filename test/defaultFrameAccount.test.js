@@ -13,15 +13,19 @@ const {
     EIP8141_SECP256K1_VERIFIER,
     FrameMode,
     LeanSphincsSigner,
+    memorySignatureCountStore,
     WasmLeanSphincsSigner,
 } = require('../dist/index.cjs');
+
+// A store for each key of a test: its counts are not kept.
+const counted = () => [memorySignatureCountStore(), { startAt: 0 }];
 
 const WALLET = `0x${'11'.repeat(20)}`;
 const BASE_FEE = 7n;
 
 describe('DefaultFrameAccount migration, offline', () => {
     const account = Wallet.createRandom();
-    const leanSphincs = LeanSphincsSigner.fromSeed(new Uint8Array(32).fill(5));
+    const leanSphincs = LeanSphincsSigner.fromSeed(new Uint8Array(32).fill(5), ...counted());
     const key = `${leanSphincs.publicKey.seed}${leanSphincs.publicKey.root.slice(2)}`;
 
     let server;
@@ -176,7 +180,7 @@ describe('DefaultFrameAccount migration, offline', () => {
         const hashes = DefaultFrameAccount.createMigrationTransactionHash(transaction);
         const expected = {
             ecdsa: account.signingKey.sign(hashes.ecdsa).serialized,
-            leanSphincs: leanSphincs.signMessage(hashes.leanSphincs),
+            leanSphincs: await leanSphincs.signMessage(hashes.leanSphincs),
         };
 
         // a private key
@@ -199,15 +203,15 @@ describe('DefaultFrameAccount migration, offline', () => {
     test('the signer in WebAssembly signs as the one in TypeScript', async () => {
         const transaction = await create();
         const hashes = DefaultFrameAccount.createMigrationTransactionHash(transaction);
-        const wasm = await WasmLeanSphincsSigner.fromSeed(new Uint8Array(32).fill(5));
+        const wasm = await WasmLeanSphincsSigner.fromSeed(new Uint8Array(32).fill(5), ...counted());
         expect(wasm.publicKey).toEqual(leanSphincs.publicKey);
         expect(await DefaultFrameAccount.signMigrationTransaction(transaction, account.privateKey, wasm)).toEqual({
             ecdsa: account.signingKey.sign(hashes.ecdsa).serialized,
-            leanSphincs: leanSphincs.signMessage(hashes.leanSphincs),
+            leanSphincs: await leanSphincs.signMessage(hashes.leanSphincs),
         });
 
         // the key of another seed is not the key of the transaction
-        const other = await WasmLeanSphincsSigner.fromSeed(new Uint8Array(32).fill(6));
+        const other = await WasmLeanSphincsSigner.fromSeed(new Uint8Array(32).fill(6), ...counted());
         await expect(
             DefaultFrameAccount.signMigrationTransaction(transaction, account.privateKey, other),
         ).rejects.toThrow(/does not hold the key/);
@@ -233,7 +237,7 @@ describe('DefaultFrameAccount migration, offline', () => {
             DefaultFrameAccount.signMigrationTransaction(transaction, Wallet.createRandom().privateKey, counting),
         ).rejects.toThrow(/ECDSA signer is not the account/);
 
-        const other = LeanSphincsSigner.fromSeed(new Uint8Array(32).fill(6));
+        const other = LeanSphincsSigner.fromSeed(new Uint8Array(32).fill(6), ...counted());
         await expect(
             DefaultFrameAccount.signMigrationTransaction(transaction, account.privateKey, other),
         ).rejects.toThrow(/does not hold the key/);

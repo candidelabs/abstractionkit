@@ -2,6 +2,12 @@ import { getBytes, hexlify } from "../../ethereUtils";
 import type { LeanSphincsPublicKey, PQSigner } from "./LeanSphincsSigner";
 import { concatBytes } from "./scheme";
 import {
+	assertSignatureCount,
+	type SignatureCountOptions,
+	type SignatureCountStore,
+	SignatureCounter,
+} from "./signatureCount";
+import {
 	type LeanSphincsProfile,
 	loadLeanSphincsWasm,
 	MESSAGE_LENGTH,
@@ -51,15 +57,19 @@ function wholeKey(publicKey: LeanSphincsPublicKey): Uint8Array {
  *
  * **Experimental.** Do not use it for keys that matter.
  *
- * A key must not sign more than {@link maxSignatures} times. Nothing here
- * counts them, so an application that signs a lot has to.
+ * A key must not sign more than {@link maxSignatures} times. Every signing
+ * attempt is counted in the store that the signer is made with, before the
+ * key is used, and the signer signs no more at that number. The store is what
+ * remembers: one store for a key, wherever the key signs.
  *
  * The secrets of the key are in the memory of the module: call {@link free}
  * when the key is no longer needed, which zeroes them.
  *
  * @example
- * const signer = await WasmLeanSphincsSigner.fromSeed(crypto.getRandomValues(new Uint8Array(32)));
- * const signature = signer.signHash(safeTxHash);
+ * const store = fileSignatureCountStore("lean-sphincs-counts.json", require("node:fs/promises"));
+ * const seed = crypto.getRandomValues(new Uint8Array(32));
+ * const signer = await WasmLeanSphincsSigner.fromSeed(seed, store, { startAt: 0 });
+ * const signature = await signer.signHash(safeTxHash);
  * signer.free();
  */
 export class WasmLeanSphincsSigner implements PQSigner {
@@ -71,8 +81,10 @@ export class WasmLeanSphincsSigner implements PQSigner {
 
 	// A private field, so that logging or serializing a signer does not expose it.
 	readonly #key: WasmKey;
+	readonly #counter: SignatureCounter;
+	#freed = false;
 
-	private constructor(key: WasmKey) {
+	private constructor(key: WasmKey, store: SignatureCountStore, options: SignatureCountOptions) {
 		this.#key = key;
 		this.profile = key.profile;
 		this.maxSignatures = key.maxSignatures;
@@ -80,6 +92,7 @@ export class WasmLeanSphincsSigner implements PQSigner {
 			seed: hexlify(key.publicKey.subarray(0, HALF)),
 			root: hexlify(key.publicKey.subarray(HALF)),
 		};
+		this.#counter = new SignatureCounter(store, this.publicKey, key.maxSignatures, options);
 	}
 
 	/**
@@ -91,15 +104,25 @@ export class WasmLeanSphincsSigner implements PQSigner {
 	 * with {@link leaves}.
 	 *
 	 * @param seed - 32 random bytes, or their hex string. Whoever has it has the key.
+	 * @param store - where the signing attempts of the key are counted
+	 * @param options.profile - "standard" (the default) or "automated"
+	 * @param options.startAt - the count of a key that the store has not
+	 * seen: 0 for a new key. Without it such a key does not sign.
 	 */
 	static async fromSeed(
 		seed: string | Uint8Array,
-		profile: LeanSphincsProfile = "standard",
+		store: SignatureCountStore,
+		options: SignatureCountOptions & { profile?: LeanSphincsProfile } = {},
 	): Promise<WasmLeanSphincsSigner> {
 		const bytes = seedOf(seed);
 		try {
+			// before the work of the key: a signer without a store is not made
+			assertSignatureCount(store, options);
 			const wasm = await loadLeanSphincsWasm();
-			return new WasmLeanSphincsSigner(wasm.generateKey(bytes, profile));
+			const key = wasm.generateKey(bytes, options.profile ?? "standard");
+			const signer = new WasmLeanSphincsSigner(key, store, options);
+			await signer.#counter.register();
+			return signer;
 		} finally {
 			bytes.fill(0);
 		}
@@ -115,18 +138,26 @@ export class WasmLeanSphincsSigner implements PQSigner {
 	 * nobody else can change it. Leaves that do not give it are refused: a key
 	 * of changed leaves must not sign, because whoever changed them could come
 	 * to forge signatures of the real key.
+	 * @param store - where the signing attempts of the key are counted: the
+	 * store that counted them when the key was made
 	 */
 	static async fromLeaves(
 		seed: string | Uint8Array,
 		profile: LeanSphincsProfile,
 		leaves: Uint8Array,
 		publicKey: LeanSphincsPublicKey,
+		store: SignatureCountStore,
+		options: SignatureCountOptions = {},
 	): Promise<WasmLeanSphincsSigner> {
 		const expected = wholeKey(publicKey);
 		const bytes = seedOf(seed);
 		try {
+			assertSignatureCount(store, options);
 			const wasm = await loadLeanSphincsWasm();
-			return new WasmLeanSphincsSigner(wasm.keyFromLeaves(bytes, profile, leaves, expected));
+			const key = wasm.keyFromLeaves(bytes, profile, leaves, expected);
+			const signer = new WasmLeanSphincsSigner(key, store, options);
+			await signer.#counter.register();
+			return signer;
 		} finally {
 			bytes.fill(0);
 		}
@@ -157,18 +188,34 @@ export class WasmLeanSphincsSigner implements PQSigner {
 		return PROFILES[profile].leaves;
 	}
 
-	/** Sign a 32-byte hash, as Safe's signer contract verifies it. */
-	signHash(hash: string): `0x${string}` {
+	/** Sign a 32-byte hash, as Safe's signer contract verifies it. One signing attempt. */
+	async signHash(hash: string): Promise<`0x${string}`> {
 		return this.signMessage(messageOfHash(hash));
 	}
 
-	/** Sign a raw message of 40 bytes. To sign for an account, use {@link signHash}. */
-	signMessage(message: string | Uint8Array): `0x${string}` {
+	/**
+	 * Sign a raw message of 40 bytes. To sign for an account, use {@link signHash}.
+	 * One signing attempt: it is counted, and the count saved, before the key is used.
+	 *
+	 * @throws if the key has made all of its signatures, or if the store has
+	 * not seen it and no `startAt` was given
+	 */
+	async signMessage(message: string | Uint8Array): Promise<`0x${string}`> {
 		const bytes = getBytes(message);
 		if (bytes.length !== MESSAGE_LENGTH) {
 			throw new RangeError(`the message must be ${MESSAGE_LENGTH} bytes`);
 		}
+		// nothing is asked of a key that was freed, so nothing is counted
+		if (this.#freed) {
+			throw new Error("leanSPHINCS: the key was freed");
+		}
+		await this.#counter.attempt();
 		return hexlify(this.#key.sign(bytes));
+	}
+
+	/** The number of signing attempts of the key so far, as the store has it. */
+	signatureCount(): Promise<number> {
+		return this.#counter.count();
 	}
 
 	/** The leaves of the top tree of the key, for {@link fromLeaves}. They are not secret. */
@@ -178,6 +225,7 @@ export class WasmLeanSphincsSigner implements PQSigner {
 
 	/** Zeroes the secrets of the key in the memory of the module. The signer signs no more. */
 	free(): void {
+		this.#freed = true;
 		this.#key.free();
 	}
 

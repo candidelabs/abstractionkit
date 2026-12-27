@@ -3,7 +3,7 @@
 // PR #1191, at d72e190). Offline.
 
 const { inspect } = require('node:util');
-const { LeanSphincsSigner } = require('../../dist/index.cjs');
+const { LeanSphincsSigner, memorySignatureCountStore } = require('../../dist/index.cjs');
 const { hexlify, randomBytes, dataLength, dataSlice, concat } = require('ethers');
 
 const vectors = require('./fixtures/safeVectors.json');
@@ -26,7 +26,7 @@ describe('leanSPHINCS', () => {
         message: concat([v.m0, dataSlice(v.m1, 0, MESSAGE - 32)]),
         signature: v.signature,
     });
-    const signers = SEEDS.map((seed) => LeanSphincsSigner.fromSeed(seed));
+    const signers = SEEDS.map((seed) => LeanSphincsSigner.fromSeed(seed, memorySignatureCountStore(), { startAt: 0 }));
 
     test.each(vectors.map((v) => [v.label, v]))('verifies %s, and nothing near it', (_label, v) => {
         const { publicKey, message: m, signature: sig } = read(v);
@@ -46,16 +46,16 @@ describe('leanSPHINCS', () => {
 
     const reproducible = vectors.filter(({ label }) => /^python_key\d_\d$/.test(label));
     test('the vectors include signatures of known seeds', () => expect(reproducible.length).toBe(2));
-    test.each(reproducible.map((v) => [v.label, v]))('reproduces %s from its seed', (label, v) => {
+    test.each(reproducible.map((v) => [v.label, v]))('reproduces %s from its seed', async (label, v) => {
         const signer = signers[Number(label[10])];
         const expected = read(v);
         expect(signer.publicKey).toEqual(expected.publicKey);
-        expect(signer.signMessage(expected.message)).toBe(expected.signature);
+        expect(await signer.signMessage(expected.message)).toBe(expected.signature);
     });
 
-    test('signs a hash as the hash followed by zeros', () => {
+    test('signs a hash as the hash followed by zeros', async () => {
         const hash = hexlify(randomBytes(32));
-        const sig = signers[0].signHash(hash);
+        const sig = await signers[0].signHash(hash);
         const padded = concat([hash, new Uint8Array(MESSAGE - 32)]);
         expect(dataLength(sig)).toBe(SIGNATURE);
         expect(LeanSphincsSigner.verifyHash(signers[0].publicKey, hash, sig)).toBe(true);
@@ -63,12 +63,15 @@ describe('leanSPHINCS', () => {
         expect(LeanSphincsSigner.verifyHash(signers[1].publicKey, hash, sig)).toBe(false);
     });
 
-    test('rejects inputs of the wrong length', () => {
-        expect(() => signers[0].signHash('0x1234')).toThrow('the hash must be 32 bytes');
-        expect(() => signers[0].signMessage(new Uint8Array(32))).toThrow(`must be ${MESSAGE} bytes`);
+    test('rejects inputs of the wrong length', async () => {
+        const before = await signers[0].signatureCount();
+        await expect(signers[0].signHash('0x1234')).rejects.toThrow('the hash must be 32 bytes');
+        await expect(signers[0].signMessage(new Uint8Array(32))).rejects.toThrow(`must be ${MESSAGE} bytes`);
         // a message of the previous parameters
-        expect(() => signers[0].signMessage(new Uint8Array(36))).toThrow(`must be ${MESSAGE} bytes`);
-        expect(() => LeanSphincsSigner.fromSeed(new Uint8Array(31))).toThrow('must be 32 bytes');
+        await expect(signers[0].signMessage(new Uint8Array(36))).rejects.toThrow(`must be ${MESSAGE} bytes`);
+        // nothing was asked of the key, so nothing was counted
+        expect(await signers[0].signatureCount()).toBe(before);
+        expect(() => LeanSphincsSigner.fromSeed(new Uint8Array(31), memorySignatureCountStore())).toThrow('must be 32 bytes');
     });
 
     test('a key of the previous parameters does not verify', () => {
@@ -79,9 +82,9 @@ describe('leanSPHINCS', () => {
     });
 });
 
-test('keeps the seed private', () => {
+test('keeps the seed private', async () => {
     const seed = new Uint8Array(32).fill(0xab);
-    const signer = LeanSphincsSigner.fromSeed(seed);
+    const signer = LeanSphincsSigner.fromSeed(seed, memorySignatureCountStore(), { startAt: 0 });
     expect(signer.maxSignatures).toBe(130687);
     expect(dataLength(signer.publicKey.seed)).toBe(HALF);
     expect(dataLength(signer.publicKey.root)).toBe(HALF);
@@ -92,7 +95,7 @@ test('keeps the seed private', () => {
 
     // the signer holds its own copy
     const hash = hexlify(randomBytes(32));
-    const before = signer.signHash(hash);
+    const before = await signer.signHash(hash);
     seed.fill(0);
-    expect(signer.signHash(hash)).toBe(before);
+    expect(await signer.signHash(hash)).toBe(before);
 });

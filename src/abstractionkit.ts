@@ -154,6 +154,18 @@ export type { LeanSphincsPublicKey, PQSigner } from "./signer/leanSphincs/LeanSp
 export { LeanSphincsSigner } from "./signer/leanSphincs/LeanSphincsSigner";
 export type { LeanSphincsProfile } from "./signer/leanSphincs/WasmLeanSphincsSigner";
 export { WasmLeanSphincsSigner } from "./signer/leanSphincs/WasmLeanSphincsSigner";
+export type {
+	CountedLeanSphincsSigner,
+	SignatureCountFileSystem,
+	SignatureCountOptions,
+	SignatureCountStore,
+	UncountedLeanSphincsSigner,
+} from "./signer/leanSphincs/signatureCount";
+export {
+	fileSignatureCountStore,
+	memorySignatureCountStore,
+	withSignatureCount,
+} from "./signer/leanSphincs/signatureCount";
 // ─── Signer interface design (capability-oriented) ──────────────────────
 // Named `ExternalSigner` (declaration and export alike) because the old
 // package-level `Signer` is already taken by an owner-identifier union in

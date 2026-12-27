@@ -2,7 +2,10 @@
 // against the test vectors of Safe's verifier. Offline.
 
 const { inspect } = require('node:util');
-const { LeanSphincsSigner, WasmLeanSphincsSigner } = require('../../dist/index.cjs');
+const { LeanSphincsSigner, memorySignatureCountStore, WasmLeanSphincsSigner } = require('../../dist/index.cjs');
+
+// A store for each key of a test: its counts are not kept.
+const counted = () => [memorySignatureCountStore(), { startAt: 0 }];
 const { hexlify, randomBytes, dataSlice, concat, getBytes } = require('ethers');
 
 const vectors = require('./fixtures/safeVectors.json');
@@ -35,39 +38,44 @@ describe('leanSPHINCS in WebAssembly', () => {
     test('makes the keys and the signatures of the signer in TypeScript', async () => {
         for (let i = 0; i < 2; i++) {
             const seed = randomBytes(32);
-            const reference = LeanSphincsSigner.fromSeed(seed);
-            const signer = await WasmLeanSphincsSigner.fromSeed(seed);
+            const reference = LeanSphincsSigner.fromSeed(seed, ...counted());
+            const signer = await WasmLeanSphincsSigner.fromSeed(seed, ...counted());
             expect(signer.publicKey).toEqual(reference.publicKey);
             expect(signer.profile).toBe('standard');
             expect(signer.maxSignatures).toBe(reference.maxSignatures);
 
             const hash = hexlify(randomBytes(32));
-            const signature = signer.signHash(hash);
-            expect(signature).toBe(reference.signHash(hash));
+            const signature = await signer.signHash(hash);
+            expect(signature).toBe(await reference.signHash(hash));
             expect(LeanSphincsSigner.verifyHash(reference.publicKey, hash, signature)).toBe(true);
             expect(await WasmLeanSphincsSigner.verifyHash(signer.publicKey, hash, signature)).toBe(true);
 
             const message = hexlify(randomBytes(MESSAGE));
-            expect(signer.signMessage(message)).toBe(reference.signMessage(message));
+            expect(await signer.signMessage(message)).toBe(await reference.signMessage(message));
             signer.free();
         }
     }, 60_000);
 
     test('takes the seed as hex, and leaves the seed of the caller as it was', async () => {
         const seed = new Uint8Array(32).fill(9);
-        const fromBytes = await WasmLeanSphincsSigner.fromSeed(seed);
-        const fromHex = await WasmLeanSphincsSigner.fromSeed(hexlify(seed));
+        const fromBytes = await WasmLeanSphincsSigner.fromSeed(seed, ...counted());
+        const fromHex = await WasmLeanSphincsSigner.fromSeed(hexlify(seed), ...counted());
         expect(fromHex.publicKey).toEqual(fromBytes.publicKey);
         expect(seed.every((byte) => byte === 9)).toBe(true);
-        await expect(WasmLeanSphincsSigner.fromSeed(new Uint8Array(31))).rejects.toThrow(/32 bytes/);
-        await expect(WasmLeanSphincsSigner.fromSeed(seed, 'other')).rejects.toThrow(/unknown leanSPHINCS profile/);
-        expect(() => fromBytes.signHash('0x1234')).toThrow(/32 bytes/);
-        expect(() => fromBytes.signMessage(new Uint8Array(39))).toThrow(/40 bytes/);
+        await expect(WasmLeanSphincsSigner.fromSeed(new Uint8Array(31), ...counted())).rejects.toThrow(/32 bytes/);
+        await expect(
+            WasmLeanSphincsSigner.fromSeed(seed, memorySignatureCountStore(), { profile: 'other' }),
+        ).rejects.toThrow(/unknown leanSPHINCS profile/);
+        await expect(fromBytes.signHash('0x1234')).rejects.toThrow(/32 bytes/);
+        await expect(fromBytes.signMessage(new Uint8Array(39))).rejects.toThrow(/40 bytes/);
+        // nothing was asked of the key, so nothing was counted
+        expect(await fromBytes.signatureCount()).toBe(0);
     });
 
     test('a key is the same from its leaves, and only with the key that is expected', async () => {
         const seed = new Uint8Array(32).fill(7);
-        const whole = await WasmLeanSphincsSigner.fromSeed(seed);
+        const store = memorySignatureCountStore();
+        const whole = await WasmLeanSphincsSigner.fromSeed(seed, store, { startAt: 0 });
         const count = WasmLeanSphincsSigner.leafCount('standard');
         expect(count).toBe(1024);
         const parts = new Uint8Array(count * 20);
@@ -76,16 +84,19 @@ describe('leanSPHINCS in WebAssembly', () => {
         }
         expect(hexlify(parts)).toBe(hexlify(whole.leaves()));
 
-        const again = await WasmLeanSphincsSigner.fromLeaves(seed, 'standard', parts, whole.publicKey);
+        // the store of the key counts for it again: it has seen the key, and needs no start
+        const again = await WasmLeanSphincsSigner.fromLeaves(seed, 'standard', parts, whole.publicKey, store);
         const hash = hexlify(randomBytes(32));
-        expect(again.signHash(hash)).toBe(whole.signHash(hash));
+        expect(await again.signHash(hash)).toBe(await whole.signHash(hash));
+        expect(await again.signatureCount()).toBe(2);
+        expect(await whole.signatureCount()).toBe(2);
 
         const changed = parts.slice();
         changed[100] ^= 1;
-        await expect(WasmLeanSphincsSigner.fromLeaves(seed, 'standard', changed, whole.publicKey)).rejects.toThrow(
-            /not the leaves/,
-        );
-        await expect(WasmLeanSphincsSigner.fromLeaves(seed, 'standard', parts)).rejects.toThrow();
+        await expect(
+            WasmLeanSphincsSigner.fromLeaves(seed, 'standard', changed, whole.publicKey, store),
+        ).rejects.toThrow(/not the leaves/);
+        await expect(WasmLeanSphincsSigner.fromLeaves(seed, 'standard', parts, undefined, store)).rejects.toThrow();
     });
 
     test('an automated key is another key, with its own limit', async () => {
@@ -97,11 +108,13 @@ describe('leanSPHINCS in WebAssembly', () => {
     });
 
     test('a freed key signs no more, and does not show its secrets', async () => {
-        const signer = await WasmLeanSphincsSigner.fromSeed(new Uint8Array(32).fill(3));
+        const signer = await WasmLeanSphincsSigner.fromSeed(new Uint8Array(32).fill(3), ...counted());
         expect(inspect(signer, { depth: 5, showHidden: true })).not.toMatch(/#key|Function|0303/);
         expect(JSON.stringify(signer)).not.toMatch(/030303/);
         signer.free();
         signer.free();
-        expect(() => signer.signHash(hexlify(randomBytes(32)))).toThrow(/freed/);
+        await expect(signer.signHash(hexlify(randomBytes(32)))).rejects.toThrow(/freed/);
+        // nothing is asked of a key that was freed, so nothing is counted
+        expect(await signer.signatureCount()).toBe(0);
     });
 });

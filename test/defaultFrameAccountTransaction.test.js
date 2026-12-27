@@ -16,8 +16,12 @@ const {
     FrameMode,
     getDefaultAccountKey,
     LeanSphincsSigner,
+    memorySignatureCountStore,
     WasmLeanSphincsSigner,
 } = require('../dist/index.cjs');
+
+// A store for each key of a test: its counts are not kept.
+const counted = () => [memorySignatureCountStore(), { startAt: 0 }];
 
 const BASE_FEE = 7n;
 const TIP = 10n ** 9n;
@@ -56,7 +60,7 @@ describe('DefaultFrameAccount transactions, offline', () => {
     let requests = [];
 
     beforeAll(async () => {
-        signer = await WasmLeanSphincsSigner.fromSeed(new Uint8Array(32).fill(5));
+        signer = await WasmLeanSphincsSigner.fromSeed(new Uint8Array(32).fill(5), ...counted());
         key = `${signer.publicKey.seed}${signer.publicKey.root.slice(2)}`;
         server = createServer((request, response) => {
             let raw = '';
@@ -315,8 +319,11 @@ describe('DefaultFrameAccount transactions, offline', () => {
 
     test('the key of the account signs the signature hash of the transaction', async () => {
         const transaction = await create([transfer], { callGasLimits: [limits] });
+        const before = await signer.signatureCount();
         const signature = await DefaultFrameAccount.signFrameTransaction(transaction, signer);
         expect(signature.length).toBe(2 + 2 * 6772);
+        // one signing attempt of the key
+        expect(await signer.signatureCount()).toBe(before + 1);
         const message = createFrameTransactionSignatureHash(transaction);
         expect(LeanSphincsSigner.verifyMessage(signer.publicKey, message, signature)).toBe(true);
         // a signer that holds the key elsewhere
@@ -330,6 +337,7 @@ describe('DefaultFrameAccount transactions, offline', () => {
 
     test('nothing is signed for another key, or for another kind of transaction', async () => {
         const transaction = await create([transfer, transfer], { callGasLimits: [limits, limits] });
+        const attempts = await signer.signatureCount();
         let signed = 0;
         const counting = (publicKey) => ({
             publicKey,
@@ -338,7 +346,7 @@ describe('DefaultFrameAccount transactions, offline', () => {
                 return signer.signMessage(message);
             },
         });
-        const other = await WasmLeanSphincsSigner.fromSeed(new Uint8Array(32).fill(6));
+        const other = await WasmLeanSphincsSigner.fromSeed(new Uint8Array(32).fill(6), ...counted());
         await expect(DefaultFrameAccount.signFrameTransaction(transaction, counting(other.publicKey))).rejects.toThrow(
             /does not hold the key of the transaction/,
         );
@@ -372,6 +380,7 @@ describe('DefaultFrameAccount transactions, offline', () => {
         }
         // no signature of the key was spent, and nothing was sent
         expect(signed).toBe(0);
+        expect(await signer.signatureCount()).toBe(attempts);
         expect(methods()).not.toContain('eth_sendRawTransaction');
     });
 
