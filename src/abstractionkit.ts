@@ -69,6 +69,10 @@ export {
 	WebauthnDummySignerSignaturePair,
 } from "./account/Safe/types";
 export type {
+	CallGasLimits,
+	FrameCallStatus,
+	FrameTransactionOverrides,
+	FrameTransactionResult,
 	LeanSphincsMessageSigner,
 	MigrationResult,
 	MigrationTransactionHashes,
@@ -258,6 +262,7 @@ export {
 	EIP8141_LEANSPHINCS_VERIFIER,
 	EIP8141_SECP256K1_VERIFIER,
 	getAccountInfo,
+	getDefaultAccountKey,
 	isEcdsaDisabled,
 	parseAccountInfo,
 } from "./utils8141";

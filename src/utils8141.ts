@@ -187,6 +187,47 @@ export async function getAccountInfo(
 }
 
 /**
+ * The verifier and the key of an account on the default code of EIP-8141,
+ * read from its storage from {@link EIP8141_KEY_SLOT} on, at the latest block.
+ *
+ * Makes one request, and one more for each further word of the key: a
+ * leanSPHINCS key of 40 bytes takes two words.
+ *
+ * @param address - the account, as a 20-byte hex string
+ * @param providerRpc - the JSON-RPC endpoint of a node, or a transport to one
+ * @returns `verifier`, the address of the verifier, and `key`, the bytes that
+ * the verifier checks a proof against. The verifier is the zero address, and
+ * the key empty, for an account that has no key there.
+ */
+export async function getDefaultAccountKey(
+	address: string,
+	providerRpc: string | Transport | JsonRpcNode,
+): Promise<{ verifier: Address; key: `0x${string}` }> {
+	if (!/^0x[0-9a-fA-F]{40}$/.test(address)) {
+		throw new Error(`not an address: ${address}`);
+	}
+	const word = async (index: bigint) => {
+		const value = (await sendJsonRpcRequest(providerRpc, "eth_getStorageAt", [
+			address,
+			`0x${(BigInt(EIP8141_KEY_SLOT) + index).toString(16)}`,
+			"latest",
+		])) as string;
+		if (!/^0x[0-9a-fA-F]{0,64}$/.test(value)) {
+			throw new Error(`not a storage word: ${value}`);
+		}
+		return value.slice(2).padStart(64, "0").toLowerCase();
+	};
+	// verifier (20 bytes) || k (1 byte) || key (k bytes)
+	let stored = await word(0n);
+	const length = Number.parseInt(stored.slice(40, 42), 16);
+	const words = Math.ceil((21 + length) / 32);
+	for (let index = 1; index < words; index++) {
+		stored += await word(BigInt(index));
+	}
+	return { verifier: `0x${stored.slice(0, 40)}`, key: `0x${stored.slice(42, 42 + 2 * length)}` };
+}
+
+/**
  * Whether no ECDSA key can control an account, from what {@link getAccountInfo}
  * or {@link parseAccountInfo} tells about it.
  *
