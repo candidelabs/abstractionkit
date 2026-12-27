@@ -225,6 +225,18 @@ export {
 	createEip7702TransactionHash,
 	signHash,
 } from "./utils7702";
+export type { AccountInfo } from "./utils8141";
+export {
+	EIP7702_DELEGATION_PREFIX,
+	EIP7851_DELEGATION_PREFIX,
+	EIP8141_DEFAULT_ACCOUNT,
+	EIP8141_KEY_SLOT,
+	EIP8141_LEANSPHINCS_VERIFIER,
+	EIP8141_SECP256K1_VERIFIER,
+	getAccountInfo,
+	isEcdsaDisabled,
+	parseAccountInfo,
+} from "./utils8141";
 export {
 	callTenderlySimulateBundle,
 	shareTenderlySimulationAndCreateLink,
