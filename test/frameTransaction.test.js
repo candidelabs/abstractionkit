@@ -7,6 +7,10 @@ const {
     createFrameTransactionSignatureHash,
     createProofFrame,
     encodeFrameTransaction,
+    FRAME_FLAG_APPROVE_EXECUTION,
+    FRAME_FLAG_APPROVE_EXECUTION_AND_PAYMENT,
+    FRAME_FLAG_APPROVE_PAYMENT,
+    FRAME_FLAG_ATOMIC_BATCH,
     FrameMode,
     setFrameProof,
 } = require('../dist/index.cjs');
@@ -89,6 +93,16 @@ describe('frame transactions, against the vectors of EIP-8141', () => {
         expect(vectors.length).toBe(14);
         const mixed = decode(vectors.find((v) => v.name === 'mixed-signatures').rawTransaction);
         expect(mixed.frames.filter((f) => f.mode === FrameMode.PROOF).length).toBe(2);
+    });
+});
+
+describe('the flags of a frame', () => {
+    // the scope operand of APPROVE, in the EIP: payment is 0x1, and execution 0x2
+    test('the scopes of an approval are those of the EIP', () => {
+        expect(FRAME_FLAG_APPROVE_PAYMENT).toBe(0x1);
+        expect(FRAME_FLAG_APPROVE_EXECUTION).toBe(0x2);
+        expect(FRAME_FLAG_APPROVE_EXECUTION_AND_PAYMENT).toBe(FRAME_FLAG_APPROVE_PAYMENT | FRAME_FLAG_APPROVE_EXECUTION);
+        expect(FRAME_FLAG_ATOMIC_BATCH).toBe(0x4);
     });
 });
 

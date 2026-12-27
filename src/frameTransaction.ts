@@ -32,10 +32,10 @@ export enum FrameMode {
 	PROOF = 3,
 }
 
-/** A `VERIFY` frame may approve the execution: its `SENDER` frames may run. */
-export const FRAME_FLAG_APPROVE_EXECUTION = 0x01;
 /** A `VERIFY` frame may approve the payment: its account pays. */
-export const FRAME_FLAG_APPROVE_PAYMENT = 0x02;
+export const FRAME_FLAG_APPROVE_PAYMENT = 0x01;
+/** A `VERIFY` frame may approve the execution: the `SENDER` frames of the transaction may run. Only at the sender. */
+export const FRAME_FLAG_APPROVE_EXECUTION = 0x02;
 /** A `VERIFY` frame may approve both. */
 export const FRAME_FLAG_APPROVE_EXECUTION_AND_PAYMENT = 0x03;
 /** The frame succeeds or is rolled back together with the next one. */
