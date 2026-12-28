@@ -25,7 +25,7 @@ export interface HttpTransportOptions {
  *
  * @example
  * ```ts
- * const t = new HttpTransport("https://api.candide.dev/public/v3/11155111");
+ * const t = new HttpTransport("https://api.candide.dev/public/v4/11155111");
  * const chainId = await t.request<string>({ method: "eth_chainId" });
  *
  * // With auth headers and a custom fetch:

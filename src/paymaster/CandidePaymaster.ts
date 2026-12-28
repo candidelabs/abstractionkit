@@ -70,11 +70,11 @@ const TOKENS_REQUIRING_ALLOWANCE_RESET: string[] = [
  * Auto-initializes on first use by fetching supported tokens and metadata from the paymaster RPC.
  *
  * Candide's paymaster endpoint follows the format:
- * - `https://api.candide.dev/api/v3/{chainId}/{apiKey}` (authenticated)
- * - `https://api.candide.dev/public/v3/{chainId}` (public, no key required)
+ * - `https://api.candide.dev/api/v4/{chainId}/{apiKey}` (authenticated)
+ * - `https://api.candide.dev/public/v4/{chainId}` (public, no key required)
  *
  * @example
- * const paymaster = new CandidePaymaster("https://api.candide.dev/public/v3/11155111");
+ * const paymaster = new CandidePaymaster("https://api.candide.dev/public/v4/11155111");
  * const { userOperation: sponsoredOp } = await paymaster.createSponsorPaymasterUserOperation(
  *   smartAccount,
  *   userOp,

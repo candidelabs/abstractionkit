@@ -39,12 +39,12 @@ import type {
  * back into any other Transport position.
  *
  * Candide bundler endpoints:
- * - `https://api.candide.dev/api/v3/{chainId}/{apiKey}` (authenticated)
- * - `https://api.candide.dev/public/v3/{chainId}` (public)
+ * - `https://api.candide.dev/api/v4/{chainId}/{apiKey}` (authenticated)
+ * - `https://api.candide.dev/public/v4/{chainId}` (public)
  *
  * @example URL string (most common)
  * ```ts
- * const bundler = new Bundler("https://api.candide.dev/public/v3/11155111");
+ * const bundler = new Bundler("https://api.candide.dev/public/v4/11155111");
  * const receipt = await bundler.getUserOperationReceipt(userOpHash);
  * ```
  *

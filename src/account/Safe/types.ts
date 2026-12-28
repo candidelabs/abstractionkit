@@ -333,6 +333,8 @@ export interface UserOperationToSign {
 	userOperation: UserOperationV9;
 	validAfter?: bigint;
 	validUntil?: bigint;
+	/** Validity window; each field set here wins over the top-level one */
+	options?: Pick<SafeSignatureOptions, "validAfter" | "validUntil">;
 }
 
 /** Extends UserOperationToSign with per-operation options + WebAuthn overrides. */

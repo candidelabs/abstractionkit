@@ -1,5 +1,25 @@
 # Changelog
 
+## 2.3.0
+
+### Behaviour Changes
+
+- **`decodeTokenQuote` no longer decodes Candide's v3 token paymasters.** Candide's `/v3/` endpoints shut down on 2027-01-31, and `CandidePaymaster.decodeTokenQuote` / `Erc7677Paymaster.decodeTokenQuote` now know the v4 paymasters instead. (#281)
+- **The token paymaster flow keeps a custom MultiSend contract.** When gas is paid in a token, a batch built with a custom `multisendContractAddress` now runs through that contract, nested in the default MultiSend. Before, it was moved to the default one. (#288)
+
+### Bug Fixes
+
+- **The token paymaster flow no longer treats a non-batch call as a MultiSend batch.** An operation is unpacked only when it is a delegatecall to the MultiSend contract. Before, a call to another contract with matching data could be executed as a batch by the Safe. We recommend upgrading if you pay gas in tokens and accept transaction data from untrusted sources. Thanks to Dickson Wu (SEAL & CertiK) for reporting this. (#288, closes #286)
+- **`signUserOperations` and `signUserOperationsWithSigners` use the validity window set in `options`.** Before, it was ignored and the signature had no expiry. The Merkle hash helpers do the same, and `UserOperationToSign` now declares these options. (#288, closes #287)
+
+### New Features
+
+- **Decode the token payment of Candide's v4 token paymasters**, on EntryPoint v0.6 to v0.9. On v0.7 and later, `maxTokenCost` counts the operation's `paymasterPostOpGasLimit` as the post-operation overhead, which is what the v4 paymasters charge; v0.6 keeps the fixed 35,000 gas. (#281)
+
+### Documentation
+
+- The README is shorter and uses the current defaults, and the Candide endpoints in the README and the API docs point to `/v4/`. (#281, #282, #283)
+
 ## 2.2.0
 
 ### New Features
