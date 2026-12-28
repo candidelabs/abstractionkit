@@ -58,6 +58,20 @@ function omitUndefined<T extends object>(value: T | undefined): Partial<T> {
 }
 
 /**
+ * Resolve the validity window of an operation to sign: `options` wins over the
+ * top-level fields. Signing, hashing and formatting must all use this, so that
+ * the signed window and the encoded one agree.
+ */
+function resolveValidityWindow(
+	userOperationToSign: UserOperationToSign,
+): Pick<SafeSignatureOptions, "validAfter" | "validUntil"> {
+	return {
+		validAfter: userOperationToSign.options?.validAfter ?? userOperationToSign.validAfter,
+		validUntil: userOperationToSign.options?.validUntil ?? userOperationToSign.validUntil,
+	};
+}
+
+/**
  * Safe account on EntryPoint v0.9. Use it as a regular single-chain Safe
  * account, and opt into multi-chain signatures via Merkle trees when you want
  * to sign UserOperations for several chains under one signature.
@@ -755,8 +769,8 @@ export class SafeMultiChainSigAccountV1 extends SafeAccount {
 	/**
 	 * sign a list of useroperations - multi chain signature
 	 * @param userOperationsToSign - the useroperations to sign, each with its
-	 * chain id and, optionally, its validity window (`validAfter` / `validUntil`)
-	 * and per-operation options
+	 * chain id and, optionally, its validity window (`validAfter` / `validUntil`).
+	 * A window set in `options` is used too, and wins over the top-level one
 	 * @param privateKeys - for the signers
 	 * @returns one signature per useroperation, in the same order
 	 */
@@ -771,14 +785,14 @@ export class SafeMultiChainSigAccountV1 extends SafeAccount {
 			throw new RangeError("There should be at least one privateKey");
 		}
 		if (userOperationsToSign.length > 1) {
+			const resolvedValidity = userOperationsToSign.map(resolveValidityWindow);
 			const userOperationsHashes: string[] = [];
-			userOperationsToSign.forEach((userOperationsToSign, _index) => {
+			userOperationsToSign.forEach((userOperationsToSign, index) => {
 				const userOperationHash = SafeAccount.getUserOperationEip712Hash_V9(
 					userOperationsToSign.userOperation,
 					userOperationsToSign.chainId,
 					{
-						validAfter: userOperationsToSign.validAfter,
-						validUntil: userOperationsToSign.validUntil,
+						...resolvedValidity[index],
 						safe4337ModuleAddress: this.safe4337ModuleAddress,
 						entrypointAddress: this.entrypointAddress,
 					},
@@ -803,11 +817,10 @@ export class SafeMultiChainSigAccountV1 extends SafeAccount {
 			}
 
 			const userOpSignatures: string[] = [];
-			userOperationsToSign.forEach((userOperationsToSign, index) => {
+			userOperationsToSign.forEach((_userOperationToSign, index) => {
 				userOpSignatures.push(
 					SafeAccount.formatSignaturesToUseroperationSignature(signerSignaturePairs, {
-						validAfter: userOperationsToSign.validAfter,
-						validUntil: userOperationsToSign.validUntil,
+						...resolvedValidity[index],
 						isMultiChainSignature: true,
 						multiChainMerkleProof: proofs[index],
 					}),
@@ -820,10 +833,7 @@ export class SafeMultiChainSigAccountV1 extends SafeAccount {
 					userOperationsToSign[0].userOperation,
 					privateKeys,
 					userOperationsToSign[0].chainId,
-					{
-						validUntil: userOperationsToSign[0].validUntil,
-						validAfter: userOperationsToSign[0].validAfter,
-					},
+					resolveValidityWindow(userOperationsToSign[0]),
 				),
 			];
 		}
@@ -852,7 +862,8 @@ export class SafeMultiChainSigAccountV1 extends SafeAccount {
 	 * For a length-1 bundle on this method, set `chainId` on the single
 	 * element rather than reaching for the singular variant.
 	 *
-	 * @param userOperationsToSign - UserOperations + chain IDs + validity windows
+	 * @param userOperationsToSign - UserOperations + chain IDs + validity windows.
+	 * A window set in `options` is used too, and wins over the top-level one
 	 * @param signers - one ExternalSigner per owner (any order; sorted by address on-chain)
 	 * @returns one signature per input UserOperation, in the same order
 	 */
@@ -878,14 +889,15 @@ export class SafeMultiChainSigAccountV1 extends SafeAccount {
 		};
 
 		if (userOperationsToSign.length > 1) {
+			// Resolve once: the caller could change the options while signers are pending
+			const resolvedValidity = userOperationsToSign.map(resolveValidityWindow);
 			const userOperationsHashes: string[] = [];
-			userOperationsToSign.forEach((uopToSign) => {
+			userOperationsToSign.forEach((uopToSign, index) => {
 				const userOperationHash = SafeAccount.getUserOperationEip712Hash_V9(
 					uopToSign.userOperation,
 					uopToSign.chainId,
 					{
-						validAfter: uopToSign.validAfter,
-						validUntil: uopToSign.validUntil,
+						...resolvedValidity[index],
 						safe4337ModuleAddress: this.safe4337ModuleAddress,
 						entrypointAddress: this.entrypointAddress,
 					},
@@ -941,11 +953,10 @@ export class SafeMultiChainSigAccountV1 extends SafeAccount {
 			}));
 
 			const userOpSignatures: string[] = [];
-			userOperationsToSign.forEach((uopToSign, index) => {
+			userOperationsToSign.forEach((_uopToSign, index) => {
 				userOpSignatures.push(
 					SafeAccount.formatSignaturesToUseroperationSignature(signerSignaturePairs, {
-						validAfter: uopToSign.validAfter,
-						validUntil: uopToSign.validUntil,
+						...resolvedValidity[index],
 						isMultiChainSignature: true,
 						multiChainMerkleProof: proofs[index],
 					}),
@@ -966,8 +977,7 @@ export class SafeMultiChainSigAccountV1 extends SafeAccount {
 					safe4337ModuleAddress: this.safe4337ModuleAddress,
 					context,
 					options: {
-						validAfter: u.validAfter,
-						validUntil: u.validUntil,
+						...resolveValidityWindow(u),
 						isMultiChainSignature: true,
 					},
 				},
@@ -1053,8 +1063,7 @@ export class SafeMultiChainSigAccountV1 extends SafeAccount {
 				userOperationsToSign.userOperation,
 				userOperationsToSign.chainId,
 				{
-					validAfter: userOperationsToSign.validAfter,
-					validUntil: userOperationsToSign.validUntil,
+					...resolveValidityWindow(userOperationsToSign),
 					safe4337ModuleAddress,
 					entrypointAddress: overrides.entrypointAddress,
 				},
@@ -1128,12 +1137,7 @@ export class SafeMultiChainSigAccountV1 extends SafeAccount {
 					signerSignaturePairs,
 					{
 						...userOperationsToSign[0].options,
-						// options win over the top-level window, as in the
-						// Merkle branch below
-						validAfter:
-							userOperationsToSign[0].options?.validAfter ?? userOperationsToSign[0].validAfter,
-						validUntil:
-							userOperationsToSign[0].options?.validUntil ?? userOperationsToSign[0].validUntil,
+						...resolveValidityWindow(userOperationsToSign[0]),
 					},
 					userOperationsToSign[0].webAuthnSignatureOverrides,
 				),
@@ -1141,14 +1145,8 @@ export class SafeMultiChainSigAccountV1 extends SafeAccount {
 		}
 		const userOperationsHashes: string[] = [];
 		// Resolve validity windows once per op so leaf hashing and signature
-		// formatting agree. Options take precedence over the top-level fields
-		// when set; falling through to the top-level avoids encoding 0/0 in
-		// the SafeOp digest while the formatter encoded a non-zero window
-		// (or vice versa).
-		const resolvedValidity = userOperationsToSign.map((userOperationToSign) => ({
-			validAfter: userOperationToSign.options?.validAfter ?? userOperationToSign.validAfter,
-			validUntil: userOperationToSign.options?.validUntil ?? userOperationToSign.validUntil,
-		}));
+		// formatting agree.
+		const resolvedValidity = userOperationsToSign.map(resolveValidityWindow);
 		userOperationsToSign.forEach((userOperationToSign, index) => {
 			const userOperationHash = SafeAccount.getUserOperationEip712Hash_V9(
 				userOperationToSign.userOperation,

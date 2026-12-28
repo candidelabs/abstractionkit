@@ -456,8 +456,9 @@ export class SafeAccount extends SmartAccount {
 
 	/**
 	 * adds a token approve call to the call data for a token paymaster
-	 * @param callData - calldata to be added to, if after decoding it is not
-	 * a multisend transaction, it will be encoded as a multisend transaction
+	 * @param callData - calldata to be added to. A delegatecall to
+	 * `multisendContractAddress` is unpacked and the approve is added to its batch;
+	 * any other operation is kept whole and batched after the approve
 	 * @param tokenAddress - token to add approve for
 	 * @param paymasterAddress - paymaster to add approve for
 	 * @param approveAmount - amount to add approve for
@@ -496,8 +497,14 @@ export class SafeAccount extends SmartAccount {
 		const encodedApproveMetatransaction = encodeMultiSendCallData([approveMetatransaction]);
 
 		let multiSendCallDataParams = "";
-		if (metaTransaction.data.startsWith(MULTISEND_SELECTOR)) {
-			//multisend
+		// The selector alone does not make a batch: any contract can be called with
+		// data that starts with it. Unpack only a delegatecall to the MultiSend
+		// contract; keep every other operation whole, after the approve.
+		const isMultiSendBatch =
+			metaTransaction.operation === Operation.Delegate &&
+			metaTransaction.to.toLowerCase() === multisendContractAddress.toLowerCase() &&
+			metaTransaction.data.startsWith(MULTISEND_SELECTOR);
+		if (isMultiSendBatch) {
 			const decodedCalldata = decodeMultiSendCallData(metaTransaction.data);
 			multiSendCallDataParams = encodedApproveMetatransaction + decodedCalldata.slice(2);
 		} else {
@@ -1378,8 +1385,9 @@ export class SafeAccount extends SmartAccount {
 	/**
 	 * a non static wrapper function for  prependTokenPaymasterApproveToCallDataStatic
 	 * which adds a token approve call to the call data for a token paymaster
-	 * @param callData - calldata to be added to, if after decoding it is not
-	 * a multisend transaction, it will be encoded as a multisend transaction
+	 * @param callData - calldata to be added to. A delegatecall to
+	 * `multisendContractAddress` is unpacked and the approve is added to its batch;
+	 * any other operation is kept whole and batched after the approve
 	 * @param tokenAddress - token to add approve for
 	 * @param paymasterAddress - paymaster to add approve for
 	 * @param approveAmount - amount to add approve for
